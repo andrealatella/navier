@@ -1,0 +1,128 @@
+package com.navier.app
+
+import com.navier.app.Synthetic.Blob
+import com.navier.app.core.Cell
+import com.navier.app.core.Cluster
+import com.navier.app.core.Config
+import com.navier.app.engine.CellTracker
+import com.navier.app.engine.Flow
+import com.navier.app.geo.Geo
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TrackerTest {
+    private fun storm(
+        frames: Int = 12,
+        peak: Double = 58.0,
+        rate: Double = 40.0,
+        flow: Flow? = Flow(15.0, 50.0),
+    ): Cell {
+        val tracker = CellTracker()
+        var clusters = emptyList<Cluster>()
+        var last: Cell? = null
+        for (k in 0 until frames) {
+            last = tracker.update(
+                t = k * 5 * MINUTE,
+                grid = Synthetic.echo(Blob(60.0 + 5 * k, 90.0, peak)),
+                clusters = clusters,
+                flowAt = { flow },
+            ).single()
+            clusters = listOf(Cluster(1, last.center, 200, rate))
+        }
+        return checkNotNull(last)
+    }
+
+    @Test
+    fun cellKeepsItsIdentity() {
+        val tracker = CellTracker()
+        val echo = Synthetic.echo(Blob(90.0, 90.0, 58.0))
+        val first = tracker.update(0, echo).single()
+        assertTrue(first.maxDbz >= 55)
+        assertTrue(first.center.lon in 8.5..9.2 && first.center.lat in 45.0..45.8)
+        assertEquals(first.id, tracker.update(5 * MINUTE, echo).single().id)
+    }
+
+    @Test
+    fun weakOrTinyEchoIsIgnored() {
+        assertTrue(CellTracker().update(0, Synthetic.echo(Blob(90.0, 90.0, 42.0))).isEmpty())
+        assertTrue(CellTracker().update(0, Synthetic.echo(Blob(90.0, 90.0, 60.0, 2.0))).isEmpty())
+    }
+
+    @Test
+    fun movingCellHasMotionAndCones() {
+        val cell = storm(frames = 5)
+        assertEquals(1, cell.id)
+        assertEquals(90.0, checkNotNull(cell.motion).bearingDeg, 5.0)
+        assertTrue(cell.cone(30).isNotEmpty() && cell.cone(60).isNotEmpty())
+        val ahead = Geo.destination(cell.center, 90.0, 10.0)
+        val eta = checkNotNull(CellTracker.etaMinutes(cell, ahead, cell.t))
+        assertEquals(10.0 / checkNotNull(cell.motion).speedKmh * 60, eta, 0.1)
+        assertEquals(eta - 4, checkNotNull(CellTracker.etaMinutes(cell, ahead, cell.t + 4 * MINUTE)), 0.1)
+        assertNull(CellTracker.etaMinutes(cell, Geo.destination(cell.center, 270.0, 10.0), cell.t))
+    }
+
+    @Test
+    fun mergingCellsKeepAnExistingIdentity() {
+        val tracker = CellTracker()
+        val born = tracker.update(0, Synthetic.echo(Blob(55.0, 90.0, 57.0, 15.0), Blob(125.0, 90.0, 55.0)))
+        assertEquals(2, born.size)
+        val merged = (1..5).asSequence().map { k ->
+            tracker.update(k * 5 * MINUTE, Synthetic.echo(Blob(55.0 + 8 * k, 90.0, 57.0, 15.0), Blob(125.0 - 6 * k, 90.0, 55.0)))
+        }.first { it.size == 1 }
+        assertTrue(merged.single().id in born.map { it.id })
+    }
+
+    @Test
+    fun cellDiesAfterRepeatedMisses() {
+        val tracker = CellTracker()
+        val echo = Synthetic.echo(Blob(90.0, 90.0, 58.0))
+        val id = tracker.update(0, echo).single().id
+        for (k in 1..Config.TRACK_MAX_MISSES + 1) assertTrue(tracker.update(k * 5 * MINUTE, Synthetic.echo()).isEmpty())
+        assertTrue(tracker.update((Config.TRACK_MAX_MISSES + 3) * 5 * MINUTE, echo).single().id != id)
+    }
+
+    @Test
+    fun deviatingLongLivedStormIsFlagged() {
+        val right = storm()
+        assertTrue(right.supercell)
+        assertTrue(checkNotNull(right.deviationDeg) > 25)
+        val left = storm(flow = Flow(15.0, 130.0))
+        assertTrue(left.supercell)
+        assertTrue(checkNotNull(left.deviationDeg) < -25)
+    }
+
+    @Test
+    fun ordinaryStormsAreNotFlagged() {
+        val young = storm(frames = 6)
+        assertFalse(young.supercell)
+        assertNull(young.deviationDeg)
+        assertFalse(storm(flow = Flow(15.0, 90.0)).supercell)
+        assertFalse(storm(rate = 2.0).supercell)
+        assertFalse(storm(peak = 50.0).supercell)
+        assertFalse(storm(flow = Flow(1.0, 50.0)).supercell)
+        assertFalse(storm(flow = null).supercell)
+    }
+
+    @Test
+    fun signedDeviationWrapsAroundNorth() {
+        assertEquals(40.0, Geo.signedDeviation(90.0, 50.0), 1e-9)
+        assertEquals(-40.0, Geo.signedDeviation(50.0, 90.0), 1e-9)
+        assertEquals(20.0, Geo.signedDeviation(10.0, 350.0), 1e-9)
+        assertEquals(-20.0, Geo.signedDeviation(350.0, 10.0), 1e-9)
+        assertEquals(-180.0, Geo.signedDeviation(7.0, 187.0), 1e-9)
+    }
+
+    @Test
+    fun weakeningTargetReportsItsDrop() {
+        val tracker = CellTracker()
+        val id = tracker.update(0, Synthetic.echo(Blob(90.0, 90.0, 64.0))).single().id
+        assertNull(tracker.severityDrop(id, 900.0))
+        tracker.update(5 * MINUTE, Synthetic.echo(Blob(90.0, 90.0, 47.0)))
+        assertTrue(checkNotNull(tracker.severityDrop(id, 900.0)) > 0.3)
+        assertNotNull(tracker.severityDrop(id, 900.0))
+    }
+}

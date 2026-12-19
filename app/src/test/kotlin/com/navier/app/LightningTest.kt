@@ -1,0 +1,50 @@
+package com.navier.app
+
+import com.navier.app.core.LonLat
+import com.navier.app.core.Strike
+import com.navier.app.engine.LightningAnalyzer
+import com.navier.app.source.BlitzortungCodec
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LightningTest {
+    private val place = LonLat(9.0, 45.0)
+
+    @Test
+    fun denseBurstBecomesOneCluster() {
+        val strikes = Synthetic.burst(20, place, 0) + Strike(0, 44.0, 6.0) + Strike(0, 46.0, 18.0)
+        val cluster = LightningAnalyzer().analyze(strikes, 0).single()
+        assertEquals(20, cluster.count)
+        assertEquals(9.0, cluster.center.lon, 0.1)
+        assertEquals(45.0, cluster.center.lat, 0.1)
+    }
+
+    @Test
+    fun clusterIdIsStable() {
+        val analyzer = LightningAnalyzer()
+        val a = analyzer.analyze(Synthetic.burst(20, place, 0), 0).single()
+        val b = analyzer.analyze(Synthetic.burst(20, LonLat(9.01, 45.01), 10_000), 10_000).single()
+        assertEquals(a.id, b.id)
+    }
+
+    @Test
+    fun jumpNeedsHistoryAndDoubledRate() {
+        assertFalse(LightningAnalyzer().analyze(Synthetic.burst(60, place, 0), 0).single().jump)
+        val analyzer = LightningAnalyzer()
+        for (k in 0L..3L) analyzer.analyze(Synthetic.burst(8, place, k * 10_000), k * 10_000)
+        assertTrue(analyzer.analyze(Synthetic.burst(60, place, 50_000), 50_000).single().jump)
+    }
+
+    @Test
+    fun recordedMessagesDecode() {
+        val strikes = Synthetic.resource("blitzortung_raw_sample.txt").decodeToString().lines()
+            .filter { it.isNotBlank() }
+            .mapNotNull { BlitzortungCodec.parse(it) }
+        assertEquals(12, strikes.size)
+        assertTrue(strikes.all { it.lat in -90.0..90.0 && it.lon in -180.0..180.0 && it.t > 1_600_000_000_000 })
+        assertTrue(strikes.none(BlitzortungCodec::inItaly))
+        assertEquals(null, BlitzortungCodec.parse("garbage"))
+    }
+}

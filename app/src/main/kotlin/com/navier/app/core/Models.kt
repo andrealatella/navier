@@ -1,0 +1,156 @@
+package com.navier.app.core
+
+import com.navier.app.geo.Geo
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class LonLat(val lon: Double, val lat: Double)
+
+@Serializable
+data class Strike(val t: Long, val lat: Double, val lon: Double)
+
+@Serializable
+enum class PositionSource { GPS, MANUAL }
+
+@Serializable
+data class UserPosition(
+    val lat: Double,
+    val lon: Double,
+    val speedKmh: Double? = null,
+    val headingDeg: Double? = null,
+    val source: PositionSource = PositionSource.MANUAL,
+    val t: Long = 0,
+) {
+    val point get() = LonLat(lon, lat)
+}
+
+@Serializable
+data class Motion(val speedKmh: Double, val bearingDeg: Double)
+
+@Serializable
+enum class Trend { UP, STEADY, DOWN }
+
+@Serializable
+data class Cell(
+    val id: Int,
+    val t: Long,
+    val outline: List<LonLat>,
+    val center: LonLat,
+    val areaKm2: Double,
+    val maxDbz: Double,
+    val motion: Motion? = null,
+    val severity: Int = 0,
+    val strikesPerMin: Double = 0.0,
+    val cape: Double? = null,
+    val poh: Double? = null,
+    val deviationDeg: Double? = null,
+    val trend: Trend = Trend.STEADY,
+    val etaMin: Double? = null,
+    val jump: Boolean = false,
+    val supercell: Boolean = false,
+    val history: List<Int> = emptyList(),
+) {
+    val moving get() = motion != null && motion.speedKmh >= 1.0
+
+    fun edgeKm(p: LonLat): Double = if (outline.size > 2) Geo.distanceToRingKm(p, outline) else Double.MAX_VALUE
+
+    fun cone(horizonMin: Int): List<LonLat> {
+        val m = motion ?: return emptyList()
+        if (m.speedKmh < 1.0) return emptyList()
+        val half = if (horizonMin <= 30) Config.CONE_HALF_30_DEG else Config.CONE_HALF_60_DEG
+        val radius = m.speedKmh * horizonMin / 60.0
+        val ring = ArrayList<LonLat>(11)
+        ring += center
+        for (k in 0..8) ring += Geo.destination(center, m.bearingDeg - half + 2 * half * k / 8, radius)
+        ring += center
+        return ring
+    }
+
+    fun reaches(point: LonLat): Boolean =
+        moving && (Geo.inRing(point, cone(60)) || Geo.inRing(point, cone(30)))
+}
+
+@Serializable
+data class Cluster(val id: Int, val center: LonLat, val count: Int, val rate: Double, val jump: Boolean = false)
+
+@Serializable
+data class Alert(
+    val id: String,
+    val rule: String,
+    val priority: Int,
+    val title: String,
+    val message: String,
+    val speech: String,
+    val at: LonLat? = null,
+    val created: Long = 0,
+)
+
+@Serializable
+enum class HydroLevel(val label: String) { GREEN("verde"), YELLOW("giallo"), ORANGE("arancione"), RED("rosso") }
+
+@Serializable
+data class World(
+    val t: Long = 0,
+    val cells: List<Cell> = emptyList(),
+    val clusters: List<Cluster> = emptyList(),
+    val user: UserPosition? = null,
+    val nearestStrikeKm: Double? = null,
+    val radarAgeS: Double? = null,
+    val lightningAgeS: Double? = null,
+    val cape: Double? = null,
+    val shearMs: Double? = null,
+    val sriMmh: Double? = null,
+    val hydroLevel: HydroLevel? = null,
+    val targetId: Int? = null,
+    val targetDrop: Double? = null,
+    val alerts: List<Alert> = emptyList(),
+) {
+    fun cell(id: Int?) = if (id == null) null else cells.firstOrNull { it.id == id }
+}
+
+enum class SourceId(val label: String) {
+    RADAR("Radar DPC"),
+    RAINVIEWER("RainViewer"),
+    PRODUCTS("Grandine e pioggia"),
+    LIGHTNING("Fulmini"),
+    METEO("CAPE e shear"),
+    BULLETIN("Allerte DPC"),
+    OUTLOOK("PRETEMP"),
+}
+
+enum class HealthState { STARTING, OK, DEGRADED, OFF }
+
+data class Health(val state: HealthState = HealthState.STARTING, val detail: String = "", val lastEvent: Long? = null)
+
+data class Route(
+    val provider: String,
+    val distanceKm: Double,
+    val durationMin: Double,
+    val path: List<LonLat>,
+    val destination: LonLat,
+    val cellId: Int? = null,
+    val intercept: Boolean = false,
+    val note: String? = null,
+    val crossedCells: List<Int> = emptyList(),
+)
+
+data class RouteState(val loading: Boolean = false, val route: Route? = null, val error: String? = null)
+
+@Serializable
+enum class ChatRole { USER, ASSISTANT, SYSTEM }
+
+@Serializable
+enum class ChatKind { CHAT, VOICE, ALERT, PROACTIVE, SYSTEM }
+
+@Serializable
+enum class Urgency { INFO, CAUTION, WARNING }
+
+@Serializable
+data class ChatMessage(
+    val id: Long,
+    val role: ChatRole,
+    val kind: ChatKind,
+    val text: String,
+    val urgency: Urgency = Urgency.INFO,
+    val t: Long = 0,
+)
