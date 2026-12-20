@@ -28,6 +28,9 @@ Tutto gira sul dispositivo: non servono un server né un computer.
 - **Percorsi** verso il fianco di una cella o verso un punto, ricalcolati a ogni nuova
   immagine radar. Se la strada incontra un temporale, Navier cerca un giro più sicuro; se
   non lo trova, lo segnala.
+- **Punto di osservazione**: se colline o montagne coprono la cella dal punto di
+  intercetto, Navier ne cerca uno più aperto lungo le strade vicine, senza avvicinarsi di
+  più al nucleo e con al massimo 12 minuti in più.
 - **Google Maps** fa da navigatore e Navier gli aggiorna la meta mentre la cella si
   sposta.
 - **Previsione**: CAPE e shear del modello ICON-2I, allerte della Protezione Civile e
@@ -72,6 +75,9 @@ ogni cambio si conferma dalla notifica.
 Se Android blocca la voce perché l'app non viene dal Play Store, va sbloccata dalle
 informazioni dell'app: menu in alto a destra, *Consenti impostazioni con limitazioni*.
 
+La vista è calcolata dalle sole quote del terreno: alberi ed edifici non sono considerati.
+Un punto aperto è anche esposto: con fulmini vicini si resta in auto o ci si sposta.
+
 Le strade sono controllate sul percorso calcolato da Navier. Maps può sceglierne uno
 diverso, per esempio per il traffico: il controllo riduce il rischio, non lo esclude.
 
@@ -109,10 +115,10 @@ versioni precedenti i pannelli sono più semplici o opachi.
 ```
 app/src/main/kotlin/com/navier/app/
   core/      modelli, soglie, preferenze
-  geo/       geometria, proiezioni, lettura GeoTIFF
-  source/    radar, fulmini, modello, allerte, PRETEMP
+  geo/       geometria, proiezioni, lettura GeoTIFF, rilievo
+  source/    radar, fulmini, modello, allerte, PRETEMP, quote
   engine/    tracciamento delle celle, fulmini, allarmi
-  route/     punti di intercetto, percorsi, pericoli sulla strada, cambi di meta
+  route/     punti di intercetto e di osservazione, percorsi, pericoli sulla strada, cambi di meta
   copilot/   dialogo con Gemini
   voice/     sintesi e riconoscimento vocale
   session/   registrazione, replay, rapporto
@@ -138,7 +144,8 @@ servizio impostato nel sistema.
 | CAPE e shear | ItaliaMeteo ICON-2I, tramite Open-Meteo |
 | Previsione dei temporali | PRETEMP |
 | Percorsi | OSRM, OpenRouteService |
-| Mappa | OpenStreetMap, OpenMapTiles, OpenFreeMap, Mapzen |
+| Mappa | OpenStreetMap, OpenMapTiles, OpenFreeMap |
+| Rilievo e quote | Mapzen, Terrain Tiles su AWS |
 | Satellite | Sentinel-2 cloudless di EOX, dati Copernicus 2016 |
 
 Ogni fonte ha le proprie condizioni d'uso. I dati di Blitzortung, in particolare, non

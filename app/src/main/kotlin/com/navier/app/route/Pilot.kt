@@ -83,7 +83,8 @@ class Briefing(val title: String, val detail: String, val speech: String) {
             }
             if (after == null) return Briefing("Nuovo percorso", detail, "Nuovo percorso, $time.")
             val (title, happened) = movement(before, after)
-            return Briefing("Cella ${after.id} $title", detail, "La cella ${after.id} $happened, nuovo percorso, $time.${if (late) " Arriveresti dopo la cella." else ""}")
+            val wider = if (next.vista?.chosen == true && current.vista?.chosen != true) " Ti porto in un punto con la vista più aperta." else ""
+            return Briefing("Cella ${after.id} $title", detail, "La cella ${after.id} $happened, nuovo percorso, $time.$wider${if (late) " Arriveresti dopo la cella." else ""}")
         }
 
         private fun movement(before: Cell?, after: Cell): Pair<String, String> {

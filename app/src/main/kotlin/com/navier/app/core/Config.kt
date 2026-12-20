@@ -46,6 +46,27 @@ object Config {
     const val DETOUR_QUICK_MIN = 8.0
     const val DETOUR_EXTRA_MIN = 30.0
 
+    const val ELEVATION_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium"
+    const val ELEVATION_ZOOM = 11
+    const val VANTAGE_SIDE_KM = 7.0
+    const val VANTAGE_DEPTH_KM = 8.0
+    const val VANTAGE_BLOCK_KM = 1.5
+    const val VANTAGE_WIDTH_KM = 6.0
+    const val VANTAGE_BEFORE_MIN = 10.0
+    const val VANTAGE_AFTER_MIN = 15.0
+    const val VANTAGE_CLEAR_M = 200.0
+    const val VANTAGE_BLIND_M = 1_500.0
+    const val VANTAGE_OPEN = 0.9
+    const val VANTAGE_KEEP = 0.6
+    const val VANTAGE_GAIN = 0.15
+    const val VANTAGE_EXTRA_MIN = 12.0
+    const val VANTAGE_COST_PER_MIN = 0.015
+    const val VANTAGE_COST_PER_KM = 0.01
+    const val VANTAGE_TRIES = 3
+    const val VANTAGE_BUDGET_MS = 10_000L
+    const val TUNNEL_GRADE = 0.17
+    const val TUNNEL_CHECK_KM = 1.5
+
     const val MAPS_PACKAGE = "com.google.android.apps.maps"
     const val STEER_MOVE_KM = 3.0
     const val CELL_STEADY_KMH = 5.0

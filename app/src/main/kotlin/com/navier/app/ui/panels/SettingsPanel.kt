@@ -170,7 +170,7 @@ fun SettingsPanel(state: HomeState, prefs: Prefs, health: Map<SourceId, Health>,
         Txt(
             "Radar e allerte: Dipartimento della Protezione Civile. Radar di riserva: RainViewer. Fulmini: Blitzortung.org e contributori. " +
                 "Modello: ItaliaMeteo ICON-2I con Open-Meteo. Previsione: PRETEMP. Percorsi: OSRM e OpenRouteService. " +
-                "Mappe: © OpenStreetMap, OpenMapTiles, OpenFreeMap, Mapzen. Satellite: Sentinel-2 cloudless di EOX, dati Copernicus 2016. " +
+                "Mappe: © OpenStreetMap, OpenMapTiles, OpenFreeMap. Rilievo e quote: Mapzen. Satellite: Sentinel-2 cloudless di EOX, dati Copernicus 2016. " +
                 "Carattere Outfit, licenza OFL. Icone Lucide, licenza ISC.",
             Modifier.padding(top = 10.dp), style = Type.Tiny, color = Ink.Faint,
         )

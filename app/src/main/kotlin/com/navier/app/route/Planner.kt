@@ -4,8 +4,10 @@ import com.navier.app.core.Cell
 import com.navier.app.core.Config
 import com.navier.app.core.LonLat
 import com.navier.app.core.Route
+import com.navier.app.core.Vista
 import com.navier.app.core.World
 import com.navier.app.geo.Geo
+import com.navier.app.source.Ground
 import com.navier.app.ui.Format
 import java.util.Locale
 import kotlin.math.abs
@@ -15,35 +17,34 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 
 class Goal(val cellId: Int? = null, val point: LonLat? = null, val intercept: Boolean = true) {
     var meetAt: Long? = null
     var side: Int? = null
+    var perch: Perch? = null
 }
 
-class Intercept(val point: LonLat, val projected: Boolean, val away: Double?, val side: Int?, val note: String)
+class Intercept(val point: LonLat, val projected: Boolean, val side: Int?, val stand: Stand?, val note: (Double) -> String)
 
 object Planner {
     fun intercept(cell: Cell, user: LonLat?, at: Long = cell.t + HORIZON_MS, side: Int? = null): Intercept {
         val motion = cell.motion
         if (motion == null || !cell.moving) {
             val state = if (motion == null) "Moto non ancora noto" else "Cella quasi ferma"
-            if (user == null) return Intercept(cell.center, false, null, null, "$state: tieni la distanza.")
+            if (user == null) return Intercept(cell.center, false, null, null) { "$state: tieni la distanza." }
             val away = Geo.bearing(cell.center, user)
-            val offset = offsetKm(cell, away)
-            return Intercept(
-                Geo.destination(cell.center, away, offset), false, away, null,
-                "$state: ti porto a ${offset.roundToInt()} km dal nucleo, dal tuo lato.",
-            )
+            val stand = Stand(cell, at, away, offsetKm(cell, away))
+            return Intercept(stand.spot(0.0, 0.0), false, null, stand) { km -> "$state: ti porto a ${km.roundToInt()} km dal nucleo, dal tuo lato." }
         }
         val lateral = user?.let { lateralKm(cell, it) } ?: -1.0
         val chosen = side?.takeIf { abs(lateral) < SIDE_SWITCH_KM } ?: if (lateral > 0) -1 else 1
         val flank = motion.bearingDeg + 90 * chosen
-        val offset = offsetKm(cell, flank)
-        return Intercept(
-            Geo.destination(cell.centerAt(at), flank, offset), true, flank, chosen,
-            "Fianco ${Geo.compass(flank)}, a ${offset.roundToInt()} km dal nucleo, dove sarà alle ${Format.clock(at)}.",
-        )
+        val stand = Stand(cell, at, flank, offsetKm(cell, flank))
+        return Intercept(stand.spot(0.0, 0.0), true, chosen, stand) { km -> "Fianco ${Geo.compass(flank)}, a ${km.roundToInt()} km dal nucleo, dove sarà alle ${Format.clock(at)}." }
     }
 
     fun offsetKm(cell: Cell, bearing: Double) = max(Config.INTERCEPT_OFFSET_KM, cell.reachKm(bearing) + Config.INTERCEPT_EDGE_KM)
@@ -78,8 +79,10 @@ object Planner {
     private const val SIDE_SWITCH_KM = 3.0
 }
 
-class Scout(private val router: Router) {
-    suspend fun plan(goal: Goal, world: World, now: Long, travelMin: Double? = null): Route {
+class Scout(private val router: Router, private val ground: Ground = Ground { null }) {
+    private class Leg(val track: Track, val danger: Danger, val vista: Vista? = null)
+
+    suspend fun plan(goal: Goal, world: World, now: Long, travelMin: Double? = null): Route = coroutineScope {
         val start = checkNotNull(world.user) { "posizione assente" }.point
         val cell = world.cell(goal.cellId)
         val spot = when {
@@ -93,15 +96,62 @@ class Scout(private val router: Router) {
         }
         val aim = spot?.point ?: goal.point ?: checkNotNull(cell) { "cella assente" }.center
         val avoid = avoided(goal, world)
-        var track = router.route(start, aim)
-        var danger = Hazard.along(track.path, track.durationMin, avoid, now)
-        if (spot?.away != null) for (push in PUSH_KM) {
-            if (!track.motorway && !danger.atEnd) break
-            val next = attempt { router.route(start, Geo.destination(spot.point, spot.away, push)) } ?: break
-            track = next
-            danger = Hazard.along(next.path, next.durationMin, avoid, now)
+        val leg = spot?.stand?.let { stand ->
+            val lookout = async { withTimeoutOrNull(Config.VANTAGE_BUDGET_MS) { attempt { ground.around(stand.frame())?.let { Lookout(it, stand) } } } }
+            keep(goal, stand, start, avoid, now, lookout) ?: search(goal, spot, stand, start, avoid, now, lookout)
+        } ?: leg(start, aim, avoid, now)
+        goal.perch = leg.vista?.takeIf { it.chosen }?.let { Perch(leg.track.end, it) }
+        around(start, leg.track, leg.danger, avoid, now).route(goal, world, now, spot, leg.vista)
+    }
+
+    private suspend fun leg(start: LonLat, end: LonLat, avoid: List<Cell>, now: Long): Leg {
+        val track = router.route(start, end)
+        return Leg(track, Hazard.along(track.path, track.durationMin, avoid, now))
+    }
+
+    private suspend fun keep(goal: Goal, stand: Stand, start: LonLat, avoid: List<Cell>, now: Long, lookout: Deferred<Lookout?>): Leg? {
+        val perch = goal.perch?.takeIf { stand.holds(it.point) } ?: return null
+        val vista = lookout.await()?.from(perch.point)?.copy(chosen = true) ?: perch.vista
+        if (vista.open < Config.VANTAGE_KEEP) return null
+        val leg = leg(start, perch.point, avoid, now)
+        return if (leg.danger.atEnd) null else Leg(leg.track, leg.danger, vista)
+    }
+
+    private suspend fun search(goal: Goal, spot: Intercept, stand: Stand, start: LonLat, avoid: List<Cell>, now: Long, lookout: Deferred<Lookout?>): Leg {
+        var base = leg(start, spot.point, avoid, now)
+        for (push in PUSH_KM) {
+            if (!base.track.motorway && !base.danger.atEnd) break
+            base = attempt { leg(start, stand.spot(push, 0.0), avoid, now) } ?: break
         }
-        return around(start, track, danger, avoid, now).route(goal, world, now, spot)
+        val view = lookout.await() ?: return base
+        val vista = view.from(base.track.end)
+        val left = goal.meetAt?.takeIf { spot.projected }?.let { (it - now) / 60_000.0 + Config.INTERCEPT_LATE_MIN - base.track.durationMin } ?: Config.VANTAGE_EXTRA_MIN
+        val better = withTimeoutOrNull(Config.VANTAGE_BUDGET_MS) {
+            attempt { climb(base, vista, view, stand, start, avoid, now, left.coerceIn(0.0, Config.VANTAGE_EXTRA_MIN)) }
+        }
+        return better ?: Leg(base.track, base.danger, vista)
+    }
+
+    private suspend fun climb(base: Leg, vista: Vista, view: Lookout, stand: Stand, start: LonLat, avoid: List<Cell>, now: Long, extraMin: Double): Leg? {
+        if (vista.open >= Config.VANTAGE_OPEN) return null
+        val needed = vista.open + Config.VANTAGE_GAIN
+        val spots = stand.blocks().map { block -> block.map { it to view.from(it).open }.maxBy { it.second } }.filter { it.second >= needed }.map { it.first }
+        if (spots.isEmpty()) return null
+        val stops = router.reach(start, spots)
+            .filter { stand.holds(it.point) && it.durationMin - base.track.durationMin <= extraMin && !RoadRouter.motorway(it.road) }
+            .filter { view.from(it.point).open >= needed && Hazard.along(listOf(it.point), it.durationMin, avoid, now).clear }
+            .sortedByDescending { stop ->
+                view.from(stop.point).open - stop.durationMin * Config.VANTAGE_COST_PER_MIN - Geo.distanceKm(stand.center, stop.point) * Config.VANTAGE_COST_PER_KM
+            }
+            .toMutableList()
+        repeat(Config.VANTAGE_TRIES) {
+            val stop = stops.firstOrNull() ?: return null
+            val leg = attempt { leg(start, stop.point, avoid, now) } ?: return null
+            val risky = leg.danger.atEnd || !leg.danger.clear && leg.danger.total > base.danger.total
+            if (!risky && !leg.track.motorway && !view.tunnel(leg.track.path)) return Leg(leg.track, leg.danger, view.from(leg.track.end).copy(chosen = true))
+            stops.removeAll { Geo.distanceKm(it.point, stop.point) < Config.VANTAGE_BLOCK_KM }
+        }
+        return null
     }
 
     suspend fun recheck(route: Route, goal: Goal, world: World, now: Long): Route {
@@ -141,11 +191,11 @@ class Scout(private val router: Router) {
         return safest ?: best
     }
 
-    private fun Choice.route(goal: Goal, world: World, now: Long, spot: Intercept?) = Route(
+    private fun Choice.route(goal: Goal, world: World, now: Long, spot: Intercept?, vista: Vista?) = Route(
         provider = track.provider, distanceKm = track.distanceKm, durationMin = track.durationMin, path = track.path, destination = track.end,
-        cellId = goal.cellId, intercept = spot != null, note = spot?.note,
+        cellId = goal.cellId, intercept = spot != null, note = spot?.let { it.note(it.stand?.run { if (vista?.chosen == true) Geo.distanceKm(center, track.end) else offsetKm } ?: 0.0) },
         crossedCells = crossed(track, world, goal, now, horizonMin), exposureMin = danger.total, exposureAt = danger.soonest, via = track.via,
-        meetAt = goal.meetAt.takeIf { spot?.projected == true },
+        meetAt = goal.meetAt.takeIf { spot?.projected == true }, vista = vista,
     )
 
     private suspend fun <T> attempt(block: suspend () -> T): T? = try {

@@ -227,6 +227,7 @@ private fun Followed(state: HomeState, cell: Cell, route: RouteState, onDepart: 
                     Stat("Durata", Format.minutes(line.durationMin), "", Modifier.weight(1f))
                 }
                 line.note?.let { Txt(it, Modifier.padding(top = 10.dp), style = Type.Small, color = Ink.Muted) }
+                line.vista?.let { Txt(Format.vista(it), Modifier.padding(top = 6.dp), style = Type.Small, color = if (it.chosen) Ink.AccentSoft else Ink.Muted) }
                 if (line.via != null) Txt("Con una tappa intermedia per girare intorno al temporale.", Modifier.padding(top = 6.dp), style = Type.Small, color = Ink.AccentSoft)
             }
         }

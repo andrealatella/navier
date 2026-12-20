@@ -27,6 +27,7 @@ import com.navier.app.route.Scout
 import com.navier.app.session.Playback
 import com.navier.app.session.Recorder
 import com.navier.app.session.SessionLibrary
+import com.navier.app.source.ElevationSource
 import com.navier.app.ui.overlay.MapsOverlay
 import com.navier.app.voice.Listener
 import com.navier.app.voice.Speaker
@@ -91,7 +92,7 @@ class Graph(private val app: Application) {
     }
 
     private val visibleState = MutableStateFlow(false)
-    private val scout = Scout(RoadRouter { prefs.state.value.orsKey })
+    private val scout = Scout(RoadRouter { prefs.state.value.orsKey }, ElevationSource(File(app.cacheDir, "elevation")))
     val routes = RouteDesk(scope, scout, { engine.world.value }, engine.clock::now)
 
     val pilot = Pilot(

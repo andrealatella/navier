@@ -1,8 +1,10 @@
 package com.navier.app.ui
 
 import com.navier.app.core.Cell
+import com.navier.app.core.Config
 import com.navier.app.core.Route
 import com.navier.app.core.Trend
+import com.navier.app.core.Vista
 import com.navier.app.geo.Geo
 import java.time.Instant
 import java.time.ZoneId
@@ -61,6 +63,19 @@ object Format {
 
     fun crossing(route: Route) =
         if (route.crossedCells.size == 1) "Passa nella cella ${route.crossedCells.single()}" else "Passa in ${route.crossedCells.size} celle"
+
+    fun vista(vista: Vista): String {
+        val height = "a ${(vista.elevationM / 10).roundToInt() * 10} m di quota"
+        val hidden = "i rilievi coprono la cella fino a circa ${(vista.hiddenM / 100).roundToInt() * 100} m dal suolo."
+        val clear = vista.hiddenM <= Config.VANTAGE_CLEAR_M
+        return when {
+            vista.chosen && clear -> "Punto scelto per la vista, $height: libera verso la cella."
+            vista.chosen -> "Punto scelto per la vista, $height: $hidden"
+            clear -> "Vista libera verso la cella, $height."
+            vista.open < 0.5 -> "Vista coperta, $height: $hidden"
+            else -> "Vista coperta in parte, $height: $hidden"
+        }
+    }
 
     fun trend(trend: Trend) = when (trend) {
         Trend.UP -> "In crescita"

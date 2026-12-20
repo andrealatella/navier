@@ -31,10 +31,14 @@ class Track(
     val end get() = path.last()
 }
 
+class Stop(val point: LonLat, val durationMin: Double, val road: String = "")
+
 fun interface Router {
     suspend fun route(start: LonLat, end: LonLat, via: LonLat?): Track
 
     suspend fun route(start: LonLat, end: LonLat) = route(start, end, null)
+
+    suspend fun reach(start: LonLat, points: List<LonLat>): List<Stop> = emptyList()
 }
 
 class RoadRouter(private val orsKey: () -> String) : Router {
@@ -51,7 +55,10 @@ class RoadRouter(private val orsKey: () -> String) : Router {
     private data class OsrmStep(val name: String = "", val ref: String = "")
 
     @Serializable
-    private data class OsrmPoint(val location: List<Double>)
+    private data class OsrmPoint(val location: List<Double>, val name: String = "")
+
+    @Serializable
+    private data class Matrix(val durations: List<List<Double?>> = emptyList(), val destinations: List<OsrmPoint?> = emptyList())
 
     @Serializable
     private data class Line(val coordinates: List<List<Double>> = emptyList())
@@ -86,18 +93,37 @@ class RoadRouter(private val orsKey: () -> String) : Router {
         return if (orsKey().isBlank()) osrm(stops) else ors(stops)
     }
 
-    private suspend fun osrm(stops: List<LonLat>): Track {
+    override suspend fun reach(start: LonLat, points: List<LonLat>): List<Stop> {
+        val stops = listOf(start) + points
+        if (orsKey().isBlank()) {
+            val matrix = Net.json.decodeFromString<Matrix>(askOsrm("table", stops, "sources=0&annotations=duration"))
+            return reached(matrix.durations.first().drop(1), matrix.destinations.drop(1))
+        }
+        val places = stops.joinToString(",", "[", "]") { "[${it.lon},${it.lat}]" }
+        val ends = points.indices.joinToString(",", "[", "]") { "${it + 1}" }
+        val body = """{"locations":$places,"sources":[0],"destinations":$ends,"metrics":["duration"]}"""
+        val matrix = Net.json.decodeFromString<Matrix>(Net.post("${Config.ORS_URL}/v2/matrix/driving-car", body, mapOf("Authorization" to orsKey())))
+        return reached(matrix.durations.first(), matrix.destinations)
+    }
+
+    private fun reached(durations: List<Double?>, ends: List<OsrmPoint?>) = durations.zip(ends).mapNotNull { (seconds, end) ->
+        if (seconds == null || end == null) null else Stop(LonLat(end.location[0], end.location[1]), seconds / 60, end.name)
+    }
+
+    private suspend fun askOsrm(service: String, stops: List<LonLat>, options: String): String {
         val points = stops.joinToString(";") { String.format(Locale.ROOT, "%.6f,%.6f", it.lon, it.lat) }
-        val url = "${Config.OSRM_URL}/route/v1/driving/$points?overview=full&geometries=geojson&steps=true"
-        val text = gate.withLock {
+        return gate.withLock {
             delay((lastCall + CALL_GAP_MS - System.currentTimeMillis()).coerceIn(0, CALL_GAP_MS))
             try {
-                Net.text(url)
+                Net.text("${Config.OSRM_URL}/$service/v1/driving/$points?$options")
             } finally {
                 lastCall = System.currentTimeMillis()
             }
         }
-        val reply = Net.json.decodeFromString<OsrmReply>(text)
+    }
+
+    private suspend fun osrm(stops: List<LonLat>): Track {
+        val reply = Net.json.decodeFromString<OsrmReply>(askOsrm("route", stops, "overview=full&geometries=geojson&steps=true"))
         val route = reply.routes.firstOrNull() ?: error("nessuna rotta")
         val last = route.legs.lastOrNull()?.steps?.lastOrNull()
         return Track(

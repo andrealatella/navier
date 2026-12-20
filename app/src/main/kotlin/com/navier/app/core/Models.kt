@@ -139,6 +139,8 @@ enum class HealthState { STARTING, OK, DEGRADED, OFF }
 
 data class Health(val state: HealthState = HealthState.STARTING, val detail: String = "", val lastEvent: Long? = null)
 
+data class Vista(val elevationM: Double, val hiddenM: Double, val open: Double, val chosen: Boolean = false)
+
 data class Route(
     val provider: String,
     val distanceKm: Double,
@@ -153,6 +155,7 @@ data class Route(
     val exposureAt: Long? = null,
     val via: LonLat? = null,
     val meetAt: Long? = null,
+    val vista: Vista? = null,
 ) {
     val exposed get() = exposureMin >= Config.HAZARD_MIN_MINUTES
 
