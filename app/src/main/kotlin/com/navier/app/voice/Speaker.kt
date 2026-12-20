@@ -45,10 +45,15 @@ class Speaker(context: Context, private val enabled: () -> Boolean, private val 
     private fun onReady(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
             availability.value = false
+            drain()
             return
         }
         val language = engine.setLanguage(Locale.ITALY)
         availability.value = language >= TextToSpeech.LANG_AVAILABLE
+        if (!availability.value) {
+            drain()
+            return
+        }
         engine.setAudioAttributes(attributes)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) = Unit
@@ -105,19 +110,27 @@ class Speaker(context: Context, private val enabled: () -> Boolean, private val 
         audio.abandonAudioFocusRequest(focus)
     }
 
+    private fun drain() {
+        val dropped = queue.toList() + listOfNotNull(current)
+        queue.clear()
+        current = null
+        dropped.forEach { it.heard(false) }
+    }
+
     private fun advance() {
-        if (!ready || current != null) return
-        val line = queue.poll()
-        if (line == null) {
-            audio.abandonAudioFocusRequest(focus)
-            return
-        }
-        current = line
-        audio.requestAudioFocus(focus)
-        engine.setSpeechRate(rate())
-        if (engine.speak(line.text, TextToSpeech.QUEUE_FLUSH, null, line.order.toString()) != TextToSpeech.SUCCESS) {
-            current = null
-            line.heard(false)
+        while (ready && current == null) {
+            val line = queue.poll()
+            if (line == null) {
+                audio.abandonAudioFocusRequest(focus)
+                return
+            }
+            current = line
+            audio.requestAudioFocus(focus)
+            engine.setSpeechRate(rate())
+            if (engine.speak(line.text, TextToSpeech.QUEUE_FLUSH, null, line.order.toString()) != TextToSpeech.SUCCESS) {
+                current = null
+                line.heard(false)
+            }
         }
     }
 

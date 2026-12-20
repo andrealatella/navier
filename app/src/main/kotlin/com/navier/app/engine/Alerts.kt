@@ -149,12 +149,20 @@ class LightningJump : Rule("LIGHTNING_JUMP") {
 }
 
 class DataStale : Rule("DATA_STALE") {
-    override fun activate(world: World) = draft(world, Config.STALE_RADAR_S)
-    override fun persist(world: World) = draft(world, Config.STALE_RADAR_OFF_S)
+    private var radarStale = false
 
-    private fun draft(world: World, radarLimit: Double): Draft? {
+    override fun activate(world: World) = draft(world)
+    override fun persist(world: World) = draft(world)
+
+    private fun draft(world: World): Draft? {
+        val radarAge = world.radarAgeS
+        radarStale = when {
+            radarAge == null -> false
+            radarStale -> radarAge > Config.STALE_RADAR_OFF_S
+            else -> radarAge > Config.STALE_RADAR_S
+        }
         val stale = buildList {
-            world.radarAgeS?.takeIf { it > radarLimit }?.let { add("radar" to (it / 60).roundToInt()) }
+            if (radarStale && radarAge != null) add("radar" to (radarAge / 60).roundToInt())
             world.lightningAgeS?.takeIf { it > Config.STALE_LIGHTNING_S }?.let { add("fulmini" to (it / 60).roundToInt()) }
         }
         if (stale.isEmpty()) return null
@@ -186,6 +194,8 @@ class NewStrongCell : Rule("NEW_STRONG_CELL") {
             at = cell.center,
         )
     }
+
+    override fun persist(world: World): Draft? = null
 }
 
 class CellWeakening : Rule("CELL_WEAKENING") {
@@ -198,7 +208,7 @@ class CellWeakening : Rule("CELL_WEAKENING") {
         val hint = other?.let { " Guarda la cella ${it.id}." }.orEmpty()
         return Draft(
             priority = 3,
-            title = "Il target sta indebolendo",
+            title = "Il target si sta indebolendo",
             message = "La cella target sta perdendo intensità.$hint",
             speech = "Il target sta morendo.$hint",
         )
@@ -230,9 +240,9 @@ class AlertEngine(private val rules: List<Rule> = defaults()) {
                 }
                 continue
             }
-            val draft = rule.activate(world) ?: continue
             val last = state.lastFired
             if (last != null && (now - last) / 1000.0 < Config.ALERT_COOLDOWN_S) continue
+            val draft = rule.activate(world) ?: continue
             val alert = Alert(
                 id = "${rule.id}:${++sequence}:$now",
                 rule = rule.id,

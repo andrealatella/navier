@@ -120,24 +120,41 @@ class GeminiClient {
 }
 
 class Budget(private val load: () -> Pair<String, Int>, private val save: (String, Int) -> Unit) {
+    @Volatile
     var restingUntil: Long? = null
         private set
     private var lastCall: Long? = null
+    private var localDay = ""
+    private var localCount = 0
 
-    fun used(now: Long): Int = load().let { (day, count) -> if (day == dayOf(now)) count else 0 }
+    @Synchronized
+    fun used(now: Long): Int {
+        val today = dayOf(now)
+        val stored = load().let { (day, count) -> if (day == today) count else 0 }
+        val local = if (localDay == today) localCount else 0
+        return maxOf(stored, local)
+    }
 
+    @Synchronized
     fun allows(now: Long): Boolean {
         restingUntil?.let { if (now < it) return false else restingUntil = null }
         return used(now) < Config.COPILOT_DAILY_LIMIT
     }
 
+    @Synchronized
     fun proactiveReady(now: Long) = allows(now) && (lastCall?.let { now - it >= Config.COPILOT_INTERVAL_MS } ?: true)
 
+    @Synchronized
     fun record(now: Long) {
-        save(dayOf(now), used(now) + 1)
+        val today = dayOf(now)
+        val next = used(now) + 1
+        localDay = today
+        localCount = next
+        save(today, next)
         lastCall = now
     }
 
+    @Synchronized
     fun rest(now: Long, retryAfterMs: Long?) {
         restingUntil = now + (retryAfterMs?.takeIf { it > 0 } ?: DEFAULT_REST_MS)
     }
@@ -175,6 +192,9 @@ class Copilot(
     private var order = System.currentTimeMillis()
     private var lastSituation: List<Any>? = null
     private var lastProactive = ""
+
+    @Volatile
+    private var busy = false
 
     fun start() {
         scope.launch { prefs.collect { publish() } }
@@ -259,7 +279,8 @@ class Copilot(
             ChatKind.PROACTIVE -> Prompts.proactive(snapshot)
             else -> Prompts.chat(snapshot, if (live()) request.question else "${request.question}\n$ARCHIVED", history.toList())
         }
-        statusState.update { it.copy(busy = true) }
+        busy = true
+        publish()
         val reply = try {
             client.reply(prefs.value, prompt)
         } catch (e: CancellationException) {
@@ -281,6 +302,7 @@ class Copilot(
             if (chatting) system(UNREACHABLE)
             return
         } finally {
+            busy = false
             publish()
         }
         budget.record(now)
@@ -321,7 +343,7 @@ class Copilot(
         val now = System.currentTimeMillis()
         statusState.value = CopilotStatus(
             ready = prefs.value.geminiKey.isNotBlank(),
-            busy = false,
+            busy = busy,
             callsToday = budget.used(now),
             restingUntil = budget.restingUntil,
         )

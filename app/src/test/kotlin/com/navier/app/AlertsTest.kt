@@ -122,15 +122,36 @@ class AlertsTest {
     }
 
     @Test
+    fun lightningStalenessDoesNotDragFreshRadarIntoStaleAlert() {
+        val active1 = engine.evaluate(World(user = user, radarAgeS = 960.0, lightningAgeS = 200.0), 0).active.single { it.rule == "DATA_STALE" }
+        assertTrue("fulmini" in active1.message && "radar" !in active1.message)
+        val active2 = engine.evaluate(World(user = user, radarAgeS = 970.0, lightningAgeS = 210.0), 10_000).active.single { it.rule == "DATA_STALE" }
+        assertTrue("fulmini" in active2.message && "radar" !in active2.message)
+        assertTrue("DATA_STALE" !in rules(World(user = user, radarAgeS = 980.0, lightningAgeS = 5.0), 20_000))
+    }
+
+    @Test
     fun newStrongCellIsAnnouncedOnce() {
         assertTrue("NEW_STRONG_CELL" in fired(world(cell(id = 4, severity = 70)), 0))
         assertTrue("NEW_STRONG_CELL" !in fired(world(cell(id = 4, severity = 72)), 600))
     }
 
     @Test
+    fun secondStrongCellIsNotSwallowedDuringPersistOrCooldown() {
+        val c4 = cell(id = 4, severity = 70)
+        val c5 = cell(id = 5, severity = 75)
+        assertTrue("NEW_STRONG_CELL" in fired(world(c4), 0))
+        assertTrue("NEW_STRONG_CELL" !in fired(world(c4, c5), 10))
+        assertTrue("NEW_STRONG_CELL" !in fired(world(c4, c5), 60))
+        val later = engine.evaluate(world(c4, c5), 200_000).fired.single { it.rule == "NEW_STRONG_CELL" }
+        assertTrue("5" in later.title)
+    }
+
+    @Test
     fun weakeningTargetIsReported() {
         val world = world(cell(id = 2)).copy(targetId = 2, targetDrop = 0.4)
-        assertTrue("CELL_WEAKENING" in rules(world))
+        val alert = engine.evaluate(world, 0).active.single { it.rule == "CELL_WEAKENING" }
+        assertTrue("si sta indebolendo" in alert.title)
         assertTrue("CELL_WEAKENING" !in AlertEngine().evaluate(world.copy(targetDrop = 0.1), 0).active.map { it.rule })
     }
 }

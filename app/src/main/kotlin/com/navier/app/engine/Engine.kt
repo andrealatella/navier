@@ -132,7 +132,12 @@ class Engine(
 
     val running get() = job?.isActive == true
 
+    fun markResumed() {
+        if (!running) resumedAt = System.currentTimeMillis()
+    }
+
     fun start() {
+        if (!running) resumedAt = System.currentTimeMillis()
         scope.launch {
             switching.withLock { if (!running) launchMode(modeState.value) }
         }

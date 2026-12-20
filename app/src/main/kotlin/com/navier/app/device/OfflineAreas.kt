@@ -52,10 +52,13 @@ class OfflineAreas(private val context: Context) {
     }
 
     fun delete(id: Long) {
-        val region = regions.remove(id) ?: return
+        val region = regions[id] ?: return
         region.setDownloadState(OfflineRegion.STATE_INACTIVE)
         region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
-            override fun onDelete() = areas.update { list -> list.filter { it.id != id } }
+            override fun onDelete() {
+                regions.remove(id)
+                areas.update { list -> list.filter { it.id != id } }
+            }
 
             override fun onError(error: String) {
                 problem.value = "Non riesco a eliminare l'area."

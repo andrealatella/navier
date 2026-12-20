@@ -30,6 +30,21 @@ class LightningTest {
     }
 
     @Test
+    fun splittingClusterDoesNotShareState() {
+        val analyzer = LightningAnalyzer()
+        val original = analyzer.analyze(Synthetic.burst(10, place, 0, spread = 0.005), 0).single()
+        val near = LonLat(9.01, 45.0)
+        val split = LonLat(9.11, 45.0)
+        val clusters = analyzer.analyze(
+            Synthetic.burst(10, split, 10_000, spread = 0.005) + Synthetic.burst(10, near, 10_000, spread = 0.005),
+            10_000,
+        )
+        assertEquals(2, clusters.size)
+        assertEquals(2, clusters.map { it.id }.toSet().size)
+        assertEquals(original.id, clusters.minBy { it.center.lon }.id)
+    }
+
+    @Test
     fun jumpNeedsHistoryAndDoubledRate() {
         assertFalse(LightningAnalyzer().analyze(Synthetic.burst(60, place, 0), 0).single().jump)
         val analyzer = LightningAnalyzer()

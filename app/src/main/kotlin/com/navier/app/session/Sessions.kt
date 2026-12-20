@@ -14,6 +14,7 @@ import java.io.BufferedWriter
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -92,32 +93,35 @@ class Recorder(private val scope: CoroutineScope, private val root: File) {
     private var writer: BufferedWriter? = null
     private var folder: File? = null
     private val savedFrames = HashSet<Long>()
-    private var pendingFrames = emptyList<RadarFrame>()
 
     fun start(now: Long, frames: List<RadarFrame>) {
         scope.launch(lane) {
             if (writer != null) return@launch
             val name = "session_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date(now))
             val dir = File(root, name)
-            File(dir, "frames").mkdirs()
-            folder = dir
-            writer = File(dir, EVENTS).bufferedWriter()
-            savedFrames.clear()
-            recording.value = RecordingState(name, now, 0)
-            pendingFrames = frames
-            frames.forEach { save(now, it) }
-            pendingFrames = emptyList()
+            try {
+                File(dir, "frames").mkdirs()
+                folder = dir
+                writer = File(dir, EVENTS).bufferedWriter()
+                savedFrames.clear()
+                recording.value = RecordingState(name, now, 0)
+                frames.forEach { save(now, it) }
+            } catch (_: IOException) {
+                close()
+            }
         }
     }
 
     fun stop() {
-        scope.launch(lane) {
-            writer?.close()
-            writer = null
-            folder?.takeIf { File(it, EVENTS).length() == 0L }?.deleteRecursively()
-            folder = null
-            recording.value = null
-        }
+        scope.launch(lane) { close() }
+    }
+
+    private fun close() {
+        runCatching { writer?.close() }
+        writer = null
+        folder?.takeIf { File(it, EVENTS).length() == 0L }?.deleteRecursively()
+        folder = null
+        recording.value = null
     }
 
     fun world(now: Long, world: World) = append { WorldEvent(now, world) }
@@ -135,8 +139,14 @@ class Recorder(private val scope: CoroutineScope, private val root: File) {
         val dir = folder ?: return
         if (!savedFrames.add(frame.t)) return
         val file = File(dir, "frames/${frame.t}.bin")
-        FrameFile.write(file, frame)
-        write(FrameEvent(now, frame.t), file.length())
+        try {
+            FrameFile.write(file, frame)
+            write(FrameEvent(now, frame.t), file.length())
+        } catch (_: IOException) {
+            savedFrames.remove(frame.t)
+            file.delete()
+            close()
+        }
     }
 
     private fun append(event: () -> SessionEvent) {
@@ -146,11 +156,15 @@ class Recorder(private val scope: CoroutineScope, private val root: File) {
 
     private fun write(event: SessionEvent, extra: Long) {
         val out = writer ?: return
-        val line = Net.json.encodeToString(SessionEvent.serializer(), event)
-        out.write(line)
-        out.newLine()
-        out.flush()
-        recording.value = recording.value?.let { it.copy(bytes = it.bytes + line.length + 1 + extra) }
+        try {
+            val line = Net.json.encodeToString(SessionEvent.serializer(), event)
+            out.write(line)
+            out.newLine()
+            out.flush()
+            recording.value = recording.value?.let { it.copy(bytes = it.bytes + line.length + 1 + extra) }
+        } catch (_: IOException) {
+            close()
+        }
     }
 
     internal companion object {

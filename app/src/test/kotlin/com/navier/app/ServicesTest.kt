@@ -94,6 +94,17 @@ class ServicesTest {
     }
 
     @Test
+    fun budgetCountsBackToBackCallsBeforeAsyncPersist() {
+        val writes = ArrayList<Pair<String, Int>>()
+        val budget = Budget({ "" to 0 }, { day, count -> writes += day to count })
+        val noon = Instant.parse("2026-07-13T12:00:00Z").toEpochMilli()
+        budget.record(noon)
+        budget.record(noon + 100)
+        assertEquals(2, budget.used(noon + 200))
+        assertEquals(listOf("2026-07-13" to 1, "2026-07-13" to 2), writes)
+    }
+
+    @Test
     fun reportSummarisesTheSession() {
         fun alert(id: String, rule: String, priority: Int) = Alert(id, rule, priority, "t", "m", "s")
         val events = listOf<SessionEvent>(

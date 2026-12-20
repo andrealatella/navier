@@ -26,27 +26,44 @@ class LightningAnalyzer {
             return emptyList()
         }
         val labels = DensityScan.run(recent, Config.CLUSTER_EPS_DEG, Config.CLUSTER_MIN_SAMPLES)
-        val next = ArrayList<State>()
         val groups = recent.indices.filter { labels[it] >= 0 }.groupBy { labels[it] }.toSortedMap()
-        val clusters = groups.values.map { members ->
+        val candidates = groups.values.map { members ->
             val center = LonLat(members.map { recent[it].lon }.average(), members.map { recent[it].lat }.average())
             val rate = members.count { recent[it].t >= now - 60_000 }.toDouble()
-            val state = adopt(center)
+            Triple(center, members.size, rate)
+        }
+        val matched = adoptAll(candidates.map { it.first })
+        val next = ArrayList<State>(candidates.size)
+        val clusters = candidates.mapIndexed { i, (center, count, rate) ->
+            val state = matched[i] ?: State(nextId++, center)
             val trailing = state.rates.toList()
             state.rates.addLast(rate)
             while (state.rates.size > 16) state.rates.removeFirst()
             state.center = center
             next += state
-            Cluster(state.id, center, members.size, rate, isJump(rate, trailing))
+            Cluster(state.id, center, count, rate, isJump(rate, trailing))
         }
         states = next
         return clusters
     }
 
-    private fun adopt(center: LonLat): State =
-        states.map { it to Geo.distanceKm(center, it.center) }
-            .filter { it.second < 10.0 }
-            .minByOrNull { it.second }?.first ?: State(nextId++, center)
+    private fun adoptAll(centers: List<LonLat>): Array<State?> {
+        val result = arrayOfNulls<State>(centers.size)
+        val pairs = ArrayList<Triple<Int, Int, Double>>()
+        for (i in centers.indices) for (j in states.indices) {
+            val d = Geo.distanceKm(centers[i], states[j].center)
+            if (d < 10.0) pairs += Triple(i, j, d)
+        }
+        pairs.sortBy { it.third }
+        val used = BooleanArray(states.size)
+        for ((i, j, _) in pairs) {
+            if (result[i] == null && !used[j]) {
+                result[i] = states[j]
+                used[j] = true
+            }
+        }
+        return result
+    }
 
     private fun isJump(rate: Double, trailing: List<Double>): Boolean {
         if (rate < Config.JUMP_MIN_RATE || trailing.size < 3) return false

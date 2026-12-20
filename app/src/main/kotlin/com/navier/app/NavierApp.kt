@@ -81,7 +81,12 @@ class Graph(private val app: Application) {
         routeMinutes = { routes.state.value.route?.durationMin },
         budget = Budget(
             load = { prefs.state.value.let { it.callsDay to it.callsCount } },
-            save = { day, count -> prefs.update { it.copy(callsDay = day, callsCount = count) } },
+            save = { day, count ->
+                prefs.update {
+                    val merged = if (it.callsDay == day) maxOf(it.callsCount, count) else count
+                    it.copy(callsDay = day, callsCount = merged)
+                }
+            },
         ),
         speak = speaker::copilot,
         onMessage = { recorder.chat(engine.clock.now(), it) },
@@ -162,6 +167,7 @@ class Graph(private val app: Application) {
     fun onVisible() {
         visibleState.value = true
         sleep?.cancel()
+        engine.markResumed()
         location.start()
         scope.launch {
             prefs.state.first { it.loaded }

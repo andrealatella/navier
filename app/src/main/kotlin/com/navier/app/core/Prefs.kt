@@ -147,7 +147,7 @@ class PrefsStore(private val context: Context, private val scope: CoroutineScope
                 p[Keys.showZones] = after.showZones
                 p[Keys.background] = after.background
                 p[Keys.steerAlone] = after.steerAlone
-                if (after.beside != null) p[Keys.beside] = after.beside
+                if (after.beside != null) p[Keys.beside] = after.beside else p.remove(Keys.beside)
                 p[Keys.overlayDeclined] = after.overlayDeclined
                 p[Keys.overlaySmall] = after.overlaySmall
                 p[Keys.overlayX] = after.overlayX

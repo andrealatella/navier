@@ -142,7 +142,7 @@ class ChaseService : Service() {
             val manager = context.getSystemService(NotificationManager::class.java)
             if (!manager.areNotificationsEnabled()) return
             manager.notify(
-                ALERT_ID + alert.rule.hashCode() % 1000,
+                ALERT_ID + (alert.rule.hashCode() and 0x7FFFFFFF) % 1000,
                 NotificationCompat.Builder(context, CHANNEL_ALERTS)
                     .setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle(alert.title)
