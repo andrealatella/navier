@@ -16,6 +16,15 @@ Tutto gira sul dispositivo: non servono un server né un computer.
 
 *Nelle immagini i temporali, i fulmini e le risposte del co-pilota sono simulati.*
 
+## Installazione
+
+[![Scarica Navier per Android](https://img.shields.io/badge/Scarica_per_Android-27408F?style=for-the-badge&logo=android&logoColor=white)](https://github.com/andrealatella/navier/releases/latest)
+
+Serve Android 10 o successivo. Dal telefono scarica il file che termina con
+`arm64-v8a.apk`, adatto a quasi tutti i dispositivi recenti, aprilo e, se Android lo
+chiede, consenti l'installazione da questa fonte. Gli aggiornamenti si installano sopra
+la versione precedente, senza perdere impostazioni e diario.
+
 ## Cosa fa
 
 - **Radar** della Protezione Civile, aggiornato ogni 5 minuti, con cronologia da
