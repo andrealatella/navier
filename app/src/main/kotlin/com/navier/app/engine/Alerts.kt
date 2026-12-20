@@ -149,9 +149,12 @@ class LightningJump : Rule("LIGHTNING_JUMP") {
 }
 
 class DataStale : Rule("DATA_STALE") {
-    override fun activate(world: World): Draft? {
+    override fun activate(world: World) = draft(world, Config.STALE_RADAR_S)
+    override fun persist(world: World) = draft(world, Config.STALE_RADAR_OFF_S)
+
+    private fun draft(world: World, radarLimit: Double): Draft? {
         val stale = buildList {
-            world.radarAgeS?.takeIf { it > Config.STALE_RADAR_S }?.let { add("radar" to (it / 60).roundToInt()) }
+            world.radarAgeS?.takeIf { it > radarLimit }?.let { add("radar" to (it / 60).roundToInt()) }
             world.lightningAgeS?.takeIf { it > Config.STALE_LIGHTNING_S }?.let { add("fulmini" to (it / 60).roundToInt()) }
         }
         if (stale.isEmpty()) return null

@@ -42,7 +42,7 @@ class ChaseService : Service() {
         val graph = (application as NavierApp).graph
         when (intent?.action) {
             ACTION_STOP -> {
-                graph.finish()
+                graph.endChase()
                 return START_NOT_STICKY
             }
             ACTION_REFUSE -> {
@@ -61,7 +61,7 @@ class ChaseService : Service() {
         updates?.cancel()
         updates = scope.launch {
             combine(graph.chasing, graph.engine.world.map(::summary)) { chasing, text -> chasing to text }.distinctUntilChanged().collect { (chasing, text) ->
-                getSystemService(NotificationManager::class.java).notify(ONGOING_ID, ongoing(chasing, text))
+                if (graph.engaged) getSystemService(NotificationManager::class.java).notify(ONGOING_ID, ongoing(chasing, text))
             }
         }
         return START_NOT_STICKY
@@ -71,10 +71,15 @@ class ChaseService : Service() {
         ServiceCompat.startForeground(this, ONGOING_ID, ongoing(graph.chasing.value, summary(graph.engine.world.value)), type)
     }.isSuccess
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (rootIntent?.component?.className == MainActivity::class.java.name) (application as NavierApp).graph.onSwipedAway()
+    }
+
     override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
 
     override fun onDestroy() {
         scope.cancel()
+        getSystemService(NotificationManager::class.java).cancel(ONGOING_ID)
         super.onDestroy()
     }
 
@@ -121,8 +126,9 @@ class ChaseService : Service() {
             context.stopService(Intent(context, ChaseService::class.java))
         }
 
-        fun createChannels(context: Context) {
+        fun prepare(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)
+            manager.cancel(ONGOING_ID)
             manager.createNotificationChannels(
                 listOf(
                     NotificationChannel(CHANNEL_ONGOING, "Caccia e registrazione", NotificationManager.IMPORTANCE_LOW),

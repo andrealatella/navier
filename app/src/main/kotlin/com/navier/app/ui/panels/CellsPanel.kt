@@ -47,6 +47,7 @@ import com.navier.app.ui.Format
 import com.navier.app.ui.HomeState
 import com.navier.app.ui.Panel
 import com.navier.app.ui.kit.Action
+import com.navier.app.ui.kit.Computing
 import com.navier.app.ui.kit.Icon
 import com.navier.app.ui.kit.Ink
 import com.navier.app.ui.kit.Meter
@@ -215,7 +216,7 @@ private fun Followed(state: HomeState, cell: Cell, route: RouteState, onDepart: 
             Modifier.padding(top = 10.dp),
         ) { state.target(cell, it) }
         when {
-            route.loading -> Txt("Calcolo la strada", Modifier.padding(top = 14.dp), color = Ink.Muted)
+            route.loading -> Computing(Modifier.padding(top = 14.dp))
             route.error != null -> Txt(route.error, Modifier.padding(top = 14.dp), color = Ink.Watch)
             line != null -> {
                 if (!line.intercept) Notice("La meta è dentro la cella", "Grandine, vento forte e fulmini. Con Intercetta resti a distanza.")

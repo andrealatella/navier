@@ -24,7 +24,9 @@ Tutto gira sul dispositivo: non servono un server né un computer.
   non aggiornati. Seguono regole fisse, non dipendono dall'AI e vengono letti a voce.
 - **Caccia**: la mappa segue il movimento e un quadrante mostra da che lato cadono i
   fulmini, la distanza del più vicino e la posizione dell'obiettivo. Gli allarmi restano
-  attivi anche con un'altra app in primo piano.
+  attivi anche con un'altra app in primo piano. Chiudere Navier dalle app recenti ferma
+  caccia e registrazione; con *Resta attivo in background*, nelle impostazioni, continuano
+  finché non si terminano dalla notifica.
 - **Percorsi** verso il fianco di una cella o verso un punto, ricalcolati a ogni nuova
   immagine radar. Se la strada incontra un temporale, Navier cerca un giro più sicuro; se
   non lo trova, lo segnala.

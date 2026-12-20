@@ -128,6 +128,12 @@ fun SettingsPanel(state: HomeState, prefs: Prefs, health: Map<SourceId, Health>,
         )
         Line("Modello", prefs.geminiModel) { model -> save { it.copy(geminiModel = model) } }
 
+        Section("Caccia")
+        ToggleRow(
+            "Resta attivo in background", prefs.background,
+            detail = if (prefs.background) "Se chiudi l'app dalle recenti la caccia continua: si termina dalla notifica" else "Se chiudi l'app dalle recenti si ferma tutto",
+        ) { on -> save { it.copy(background = on) } }
+
         Section("Google Maps")
         ToggleRow(
             "Cambia meta da solo", prefs.steerAlone,

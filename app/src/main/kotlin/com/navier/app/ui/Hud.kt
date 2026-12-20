@@ -40,6 +40,7 @@ import com.navier.app.core.World
 import com.navier.app.engine.Mode
 import com.navier.app.geo.Geo
 import com.navier.app.session.RecordingState
+import com.navier.app.ui.kit.Computing
 import com.navier.app.ui.kit.Dot
 import com.navier.app.ui.kit.Glass
 import com.navier.app.ui.kit.Icon
@@ -153,12 +154,14 @@ fun Hud(
     val mode by state.graph.engine.mode.collectAsStateWithLifecycle()
     val target = world.cell(world.targetId)
     val line = route.route
+    val ready = line != null && !route.loading && mode == Mode.Live
     Column(modifier.glass(Glass.FROSTED, corner = 34.dp, lift = 18.dp).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Dial(world, strikes, line?.destination ?: target?.center, Modifier.size(150.dp))
             Column(Modifier.weight(1f).padding(start = 16.dp, end = 4.dp)) {
                 when {
                     target != null -> TargetSummary(world, target)
+                    route.loading -> Txt("Destinazione", style = Type.Label)
                     line != null -> {
                         Txt("Destinazione", style = Type.Label)
                         Txt(measure(Format.km(line.distanceKm), "km", unitSize = 14.sp), style = Type.Figure)
@@ -169,7 +172,8 @@ fun Hud(
                     }
                 }
                 route.error?.let { Txt(it, Modifier.padding(top = 4.dp), style = Type.Small, color = Ink.Watch) }
-                if (line != null) {
+                if (route.loading) Computing(Modifier.padding(top = 8.dp))
+                else if (line != null) {
                     val risky = line.crossedCells.isNotEmpty()
                     Txt(
                         if (risky) Format.crossing(line) else "Arrivo in ${Format.minutes(line.durationMin)}",
@@ -187,8 +191,8 @@ fun Hud(
             )
             Mic(hearing, 68.dp, onMic)
             HudKey(
-                R.drawable.ic_navigate, if (escort == null) "Parti" else "Maps", enabled = escort != null || line != null && mode == Mode.Live,
-                lit = escort == null && line != null && mode == Mode.Live, onClick = onDepart,
+                R.drawable.ic_navigate, if (escort == null) "Parti" else "Maps", enabled = escort != null || ready,
+                lit = escort == null && ready, onClick = onDepart,
             )
             HudKey(R.drawable.ic_locate, "Centra", enabled = !state.following, onClick = state::recenter)
         }
@@ -198,10 +202,12 @@ fun Hud(
 @Composable
 fun SlimHud(state: HomeState, world: World, hearing: Hearing, onMic: () -> Unit, modifier: Modifier = Modifier) {
     val turn = rememberTurn(world.user?.headingDeg)
+    val route by state.graph.routes.state.collectAsStateWithLifecycle()
     Row(modifier.glass(Glass.FROSTED, corner = 30.dp, lift = 14.dp).padding(start = 18.dp, top = 8.dp, bottom = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             CellFigure(world, focusCell(world), turn)
             StrikeFigure(world, Modifier.padding(top = 2.dp))
+            if (route.loading) Computing(Modifier.padding(top = 4.dp), detail = false)
         }
         Mic(hearing, 58.dp, onMic)
         Box(

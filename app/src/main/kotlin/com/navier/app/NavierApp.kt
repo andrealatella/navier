@@ -56,7 +56,7 @@ class NavierApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        ChaseService.createChannels(this)
+        ChaseService.prepare(this)
         graph = Graph(this)
     }
 }
@@ -117,6 +117,7 @@ class Graph(private val app: Application) {
 
     private val chaseState = MutableStateFlow(false)
     val chasing: StateFlow<Boolean> = chaseState
+    val engaged get() = chaseState.value || recorder.state.value != null
 
     private val alertLog = MutableStateFlow(emptyList<Alert>())
     val alertHistory: StateFlow<List<Alert>> = alertLog
@@ -176,7 +177,7 @@ class Graph(private val app: Application) {
         sleep?.cancel()
         sleep = scope.launch(Dispatchers.Main) {
             delay(GRACE_MS)
-            if (!chaseState.value && recorder.state.value == null) {
+            if (!engaged) {
                 engine.stop()
                 location.stop()
             }
@@ -206,14 +207,18 @@ class Graph(private val app: Application) {
     }
 
     fun endChase() {
+        if (recorder.state.value != null) toggleRecording()
         chaseState.value = false
         pilot.release()
         syncService()
     }
 
-    fun finish() {
-        if (recorder.state.value != null) toggleRecording()
+    fun onSwipedAway() {
+        if (prefs.state.value.background) return
         endChase()
+        engine.stop()
+        location.stop()
+        speaker.hush()
     }
 
     fun toggleRecording() {
@@ -230,7 +235,7 @@ class Graph(private val app: Application) {
     }
 
     private fun syncService() {
-        if (chaseState.value || recorder.state.value != null) return
+        if (engaged) return
         ChaseService.stop(app)
         if (!visibleState.value) onHidden()
     }

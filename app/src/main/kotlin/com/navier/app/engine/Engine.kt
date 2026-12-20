@@ -127,6 +127,9 @@ class Engine(
     @Volatile
     private var heartbeat: Long? = null
 
+    @Volatile
+    private var resumedAt = 0L
+
     val running get() = job?.isActive == true
 
     fun start() {
@@ -196,6 +199,7 @@ class Engine(
             when (mode) {
                 Mode.Live -> {
                     clock.live()
+                    resumedAt = System.currentTimeMillis()
                     runLive()
                 }
                 is Mode.Archive -> {
@@ -382,7 +386,8 @@ class Engine(
             targetDrop = tracker.severityDrop(target, Config.WEAKENING_WINDOW_S),
             radarAt = echoTime,
         )
-        val outcome = alerts.evaluate(fused, now)
+        val catchingUp = live && now - resumedAt < Config.STALE_GRACE_MS
+        val outcome = alerts.evaluate(if (catchingUp) fused.copy(radarAgeS = null, lightningAgeS = null) else fused, now)
         val next = fused.copy(alerts = outcome.active)
         worldState.value = next
         outcome.fired.forEach { firedAlerts.tryEmit(it) }

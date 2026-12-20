@@ -102,8 +102,23 @@ class AlertsTest {
 
     @Test
     fun staleDataIsReported() {
-        assertTrue("DATA_STALE" in rules(World(user = user, radarAgeS = 1200.0, lightningAgeS = 5.0)))
-        assertTrue(AlertEngine().evaluate(World(user = user, radarAgeS = 200.0, lightningAgeS = 5.0), 0).active.isEmpty())
+        assertTrue("DATA_STALE" in rules(World(user = user, radarAgeS = 1500.0, lightningAgeS = 5.0)))
+        assertTrue("DATA_STALE" in AlertEngine().evaluate(World(user = user, radarAgeS = 600.0, lightningAgeS = 200.0), 0).active.map { it.rule })
+    }
+
+    @Test
+    fun usualRadarDelayIsNotReported() {
+        for (minutes in 7..19) {
+            assertTrue(fired(World(user = user, radarAgeS = minutes * 60.0, lightningAgeS = 5.0), minutes * 600L).isEmpty())
+        }
+    }
+
+    @Test
+    fun longRadarDelayIsReportedOnce() {
+        fun at(minute: Int, delay: Int) = fired(World(user = user, radarAgeS = (delay + minute % 5) * 60.0 + 30, lightningAgeS = 5.0), minute * 60L)
+        assertEquals(listOf("DATA_STALE"), (0 until 40).flatMap { at(it, 17) })
+        assertTrue((40 until 60).flatMap { at(it, 8) }.isEmpty())
+        assertEquals(listOf("DATA_STALE"), (60 until 80).flatMap { at(it, 17) })
     }
 
     @Test

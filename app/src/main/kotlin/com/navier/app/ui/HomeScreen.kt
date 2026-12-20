@@ -58,6 +58,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.navier.app.R
 import com.navier.app.core.Alert
+import com.navier.app.core.Config
 import com.navier.app.core.HealthState
 import com.navier.app.core.LonLat
 import com.navier.app.core.Prefs
@@ -71,6 +72,7 @@ import com.navier.app.geo.Geo
 import com.navier.app.route.Proposal
 import com.navier.app.ui.kit.Action
 import com.navier.app.ui.kit.Backdrop
+import com.navier.app.ui.kit.Computing
 import com.navier.app.ui.kit.Glass
 import com.navier.app.ui.kit.Icon
 import com.navier.app.ui.kit.Ink
@@ -451,7 +453,7 @@ private fun summary(world: World, radar: RadarTimeline, health: HealthState?): P
     if (health == HealthState.STARTING && radar.images.isEmpty()) return "Un momento" to "Scarico il radar."
     if (radar.source == RadarSource.DPC && world.radarAgeS == null) return "Un momento" to "Analizzo il radar."
     if (radar.source == null) return "Radar assente" to "Controlla la connessione, riprovo da solo."
-    val old = (world.radarAgeS ?: 0.0) > 900 || radar.source == RadarSource.RAINVIEWER && world.cells.isEmpty()
+    val old = (world.radarAgeS ?: 0.0) > Config.STALE_RADAR_S || radar.source == RadarSource.RAINVIEWER && world.cells.isEmpty()
     if (old) return "Radar in ritardo" to if (radar.source == RadarSource.RAINVIEWER) "Uso RainViewer, senza analisi delle celle." else "Ultima immagine di ${((world.radarAgeS ?: 0.0) / 60).roundToInt()} min fa."
     if (world.cells.isEmpty()) return "Cielo tranquillo" to "Nessun temporale in Italia."
     val here = world.user?.point
@@ -563,7 +565,7 @@ private fun BoxScope.RoutePill(state: HomeState, allowed: Boolean, lift: Dp, lef
             Column(Modifier.weight(1f, fill = false).padding(end = 14.dp)) {
                 when {
                     last.error != null -> Txt(last.error.orEmpty(), style = Type.Small, color = Ink.Watch)
-                    line == null || last.loading -> Txt("Calcolo la strada", style = Type.Label)
+                    line == null || last.loading -> Computing()
                     else -> {
                         Txt("${Format.km(line.distanceKm)} km, ${Format.minutes(line.durationMin)}", style = Type.Label, lines = 1)
                         val risky = line.crossedCells.isNotEmpty()

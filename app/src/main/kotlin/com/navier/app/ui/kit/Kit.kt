@@ -2,10 +2,15 @@ package com.navier.app.ui.kit
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -323,6 +328,29 @@ fun Stat(label: String, value: String, unit: String, modifier: Modifier = Modifi
 
 @Composable
 fun Dot(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp) = Spacer(modifier.size(size).background(color, CircleShape))
+
+@Composable
+fun Spinner(modifier: Modifier = Modifier) {
+    val turn by rememberInfiniteTransition(label = "spinner").animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "turn")
+    Spacer(
+        modifier.size(18.dp).semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }.drawBehind {
+            val line = 2.4.dp.toPx()
+            val corner = Offset(line / 2, line / 2)
+            val ring = Size(size.width - line, size.height - line)
+            drawArc(Ink.FillStrong, 0f, 360f, false, corner, ring, style = Stroke(line))
+            drawArc(Ink.AccentSoft, turn - 90f, 100f, false, corner, ring, style = Stroke(line, cap = StrokeCap.Round))
+        },
+    )
+}
+
+@Composable
+fun Computing(modifier: Modifier = Modifier, detail: Boolean = true) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    Spinner()
+    Column(Modifier.padding(start = 12.dp)) {
+        Txt("Calcolo la strada", style = Type.Label, lines = 1)
+        if (detail) Txt("Ci vuole qualche secondo", style = Type.Small, color = Ink.Muted, lines = 1)
+    }
+}
 
 @Composable
 fun Section(title: String, modifier: Modifier = Modifier) = Txt(title, modifier.padding(top = 26.dp, bottom = 8.dp), style = Type.Title)

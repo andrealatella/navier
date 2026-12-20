@@ -7,7 +7,7 @@ object Config {
     const val RADAR_POLL_MS = 60_000L
     const val RADAR_SLOT_MS = 300_000L
     const val RADAR_STALE_MS = 1_200_000L
-    const val PRODUCTS_STALE_MS = 900_000L
+    const val PRODUCTS_STALE_MS = 1_200_000L
     const val SRI_SAMPLE_RADIUS_KM = 5.0
 
     const val RAINVIEWER_MAPS = "https://api.rainviewer.com/public/weather-maps.json"
@@ -144,8 +144,10 @@ object Config {
     const val NEW_STRONG_KM = 80.0
     const val WEAKENING_DROP = 0.30
     const val WEAKENING_WINDOW_S = 900.0
-    const val STALE_RADAR_S = 900.0
+    const val STALE_RADAR_S = 1_200.0
+    const val STALE_RADAR_OFF_S = 900.0
     const val STALE_LIGHTNING_S = 180.0
+    const val STALE_GRACE_MS = 90_000L
 
     const val TICK_MS = 10_000L
 
