@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.navier.app.device.Maps
 import com.navier.app.ui.HomeScreen
 import com.navier.app.ui.HomeState
 import com.navier.app.ui.Requests
@@ -24,6 +25,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var stage: MapStage
     private lateinit var state: HomeState
     private var pending: (() -> Unit)? = null
+    private var awaitingOverlay = false
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         graph.location.start()
@@ -52,9 +54,22 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     start = {
-                        graph.prefs.update { it.copy(onboarded = true) }
-                        withPermissions(LOCATION + notifications()) { locate() }
+                        withPermissions(LOCATION + notifications()) {
+                            locate()
+                            if (beside() || Maps.canOverlay(this) || !Maps.installed(this)) finishIntro() else state.introducing = true
+                        }
                     },
+                    depart = ::depart,
+                    allowOverlay = {
+                        awaitingOverlay = true
+                        runCatching { startActivity(Maps.overlaySettings(this)) }
+                    },
+                    skipOverlay = {
+                        graph.prefs.update { it.copy(overlayDeclined = true) }
+                        launchMaps()
+                    },
+                    appInfo = { runCatching { startActivity(Maps.appInfo(this)) } },
+                    finish = ::finishIntro,
                 ),
             )
         }
@@ -64,6 +79,34 @@ class MainActivity : ComponentActivity() {
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
+    }
+
+    private fun finishIntro() {
+        graph.prefs.update { it.copy(onboarded = true) }
+        state.introducing = false
+        state.blocked = false
+    }
+
+    private fun beside() = isInMultiWindowMode || (graph.prefs.state.value.beside ?: Maps.large(this))
+
+    private fun depart() {
+        if (graph.pilot.escort.value != null) {
+            Maps.resume(this, beside())
+            return
+        }
+        val talk = if (graph.prefs.state.value.geminiKey.isNotBlank()) listOf(Manifest.permission.RECORD_AUDIO) else emptyList()
+        withPermissions(LOCATION + notifications() + talk) {
+            if (beside() || Maps.canOverlay(this) || graph.prefs.state.value.overlayDeclined) launchMaps() else {
+                state.open(null)
+                state.asking = true
+            }
+        }
+    }
+
+    private fun launchMaps() {
+        val route = graph.routes.state.value.route ?: return
+        state.depart(route)
+        Maps.navigate(this, route, beside())
     }
 
     private fun locate() {
@@ -96,6 +139,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         stage.view.onResume()
+        val allowed = Maps.canOverlay(this)
+        if (state.introducing) {
+            if (allowed) finishIntro()
+        } else if (awaitingOverlay && allowed) launchMaps()
+        if (awaitingOverlay) state.blocked = !allowed
+        awaitingOverlay = false
     }
 
     override fun onPause() {

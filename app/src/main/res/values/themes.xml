@@ -5,6 +5,16 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+    <style name="Theme.Navier.Overlay" parent="android:Theme.Material.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowElevation">12dp</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Toast</item>
+    </style>
     <style name="Theme.Navier.Calendar" parent="android:Theme.Material.Dialog">
         <item name="android:colorAccent">@color/accent_soft</item>
         <item name="android:windowBackground">@drawable/dialog</item>

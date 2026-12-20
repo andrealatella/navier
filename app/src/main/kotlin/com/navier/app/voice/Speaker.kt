@@ -12,11 +12,14 @@ import com.navier.app.core.Alert
 import com.navier.app.core.ChatKind
 import java.util.Locale
 import java.util.PriorityQueue
+import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 class Speaker(context: Context, private val enabled: () -> Boolean, private val rate: () -> Float) {
-    private class Line(val priority: Int, val order: Long, val text: String)
+    private class Line(val priority: Int, val order: Long, val text: String, val heard: (Boolean) -> Unit)
 
     private val main = Handler(Looper.getMainLooper())
     private val audio = context.getSystemService(AudioManager::class.java)
@@ -71,22 +74,33 @@ class Speaker(context: Context, private val enabled: () -> Boolean, private val 
 
     fun copilot(text: String, kind: ChatKind) = say(text, if (kind == ChatKind.PROACTIVE) BACKGROUND else NORMAL)
 
-    fun say(text: String, priority: Int = NORMAL, interrupt: Boolean = false) {
+    fun say(text: String, priority: Int = NORMAL, interrupt: Boolean = false, heard: (Boolean) -> Unit = {}) {
         main.post {
-            if (!enabled() || text.isBlank()) return@post
+            if (!enabled() || text.isBlank() || !availability.value) {
+                heard(false)
+                return@post
+            }
             if (interrupt && current?.priority != URGENT) silence()
-            queue += Line(priority, ++order, text)
+            queue += Line(priority, ++order, text, heard)
             advance()
         }
     }
+
+    suspend fun announce(text: String, urgent: Boolean): Boolean = withTimeoutOrNull(ANNOUNCE_LIMIT_MS) {
+        suspendCancellableCoroutine { continuation ->
+            say(text, NORMAL, interrupt = urgent) { if (continuation.isActive) continuation.resume(it) }
+        }
+    } == true
 
     fun hush() {
         main.post { silence() }
     }
 
     private fun silence() {
+        val dropped = queue.filter { it.priority != URGENT } + listOfNotNull(current)
         queue.removeAll { it.priority != URGENT }
         current = null
+        dropped.forEach { it.heard(false) }
         if (ready) engine.stop()
         audio.abandonAudioFocusRequest(focus)
     }
@@ -103,12 +117,14 @@ class Speaker(context: Context, private val enabled: () -> Boolean, private val 
         engine.setSpeechRate(rate())
         if (engine.speak(line.text, TextToSpeech.QUEUE_FLUSH, null, line.order.toString()) != TextToSpeech.SUCCESS) {
             current = null
+            line.heard(false)
         }
     }
 
     private fun finished(id: String?) {
-        if (current?.order?.toString() != id) return
+        val line = current?.takeIf { it.order.toString() == id } ?: return
         current = null
+        line.heard(true)
         advance()
     }
 
@@ -116,5 +132,6 @@ class Speaker(context: Context, private val enabled: () -> Boolean, private val 
         const val URGENT = 0
         const val NORMAL = 1
         const val BACKGROUND = 2
+        const val ANNOUNCE_LIMIT_MS = 25_000L
     }
 }

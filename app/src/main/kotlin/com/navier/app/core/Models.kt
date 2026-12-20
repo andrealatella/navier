@@ -1,6 +1,9 @@
 package com.navier.app.core
 
 import com.navier.app.geo.Geo
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sqrt
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -50,9 +53,22 @@ data class Cell(
     val supercell: Boolean = false,
     val history: List<Int> = emptyList(),
 ) {
-    val moving get() = motion != null && motion.speedKmh >= 1.0
+    val moving get() = motion != null && motion.speedKmh >= Config.CELL_STEADY_KMH
+
+    private val radiusKm get() = sqrt(areaKm2 / PI)
 
     fun edgeKm(p: LonLat): Double = if (outline.size > 2) Geo.distanceToRingKm(p, outline) else Double.MAX_VALUE
+
+    fun gapKm(p: LonLat): Double =
+        if (outline.size > 2) Geo.distanceToRingKm(p, outline) else (Geo.distanceKm(center, p) - radiusKm).coerceAtLeast(0.0)
+
+    fun reachKm(bearing: Double): Double =
+        if (outline.size < 3) radiusKm
+        else outline.maxOf { Geo.distanceKm(center, it) * cos(Geo.rad(Geo.bearing(center, it) - bearing)) }.coerceAtLeast(0.0)
+
+    fun driftKm(at: Long): Double = if (motion == null || !moving) 0.0 else motion.speedKmh * (at - t).coerceAtLeast(0) / 3_600_000.0
+
+    fun centerAt(at: Long): LonLat = if (motion == null) center else Geo.destination(center, motion.bearingDeg, driftKm(at))
 
     fun cone(horizonMin: Int): List<LonLat> {
         val m = motion ?: return emptyList()
@@ -104,6 +120,7 @@ data class World(
     val targetId: Int? = null,
     val targetDrop: Double? = null,
     val alerts: List<Alert> = emptyList(),
+    val radarAt: Long? = null,
 ) {
     fun cell(id: Int?) = if (id == null) null else cells.firstOrNull { it.id == id }
 }
@@ -132,9 +149,19 @@ data class Route(
     val intercept: Boolean = false,
     val note: String? = null,
     val crossedCells: List<Int> = emptyList(),
-)
+    val exposureMin: Double = 0.0,
+    val exposureAt: Long? = null,
+    val via: LonLat? = null,
+    val meetAt: Long? = null,
+) {
+    val exposed get() = exposureMin >= Config.HAZARD_MIN_MINUTES
 
-data class RouteState(val loading: Boolean = false, val route: Route? = null, val error: String? = null)
+    fun arrival(now: Long) = now + (durationMin * 60_000).toLong()
+
+    fun late(now: Long) = meetAt != null && arrival(now) - meetAt > Config.INTERCEPT_LATE_MIN * 60_000
+}
+
+data class RouteState(val loading: Boolean = false, val route: Route? = null, val error: String? = null, val request: Int = 0)
 
 @Serializable
 enum class ChatRole { USER, ASSISTANT, SYSTEM }

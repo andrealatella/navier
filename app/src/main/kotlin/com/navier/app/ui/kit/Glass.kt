@@ -195,19 +195,25 @@ private class GlassNode(var backdrop: Backdrop?, var kind: Glass, var corner: Dp
         }
     }
 
-    private fun DrawScope.drawRim(radius: Float) {
-        val width = 1.dp.toPx()
-        drawRoundRect(
-            brush = Brush.linearGradient(
-                0f to Color(0x4DFFFFFF), 0.35f to Color(0x14FFFFFF), 0.7f to Color(0x0FFFFFFF), 1f to Color(0x33FFFFFF),
-                start = Offset.Zero, end = Offset(size.width, size.height),
-            ),
-            topLeft = Offset(width / 2, width / 2),
-            size = Size(size.width - width, size.height - width),
-            cornerRadius = CornerRadius(radius - width / 2),
-            style = Stroke(width),
-        )
-    }
+}
+
+private fun DrawScope.drawRim(radius: Float) {
+    val width = 1.dp.toPx()
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            0f to Color(0x4DFFFFFF), 0.35f to Color(0x14FFFFFF), 0.7f to Color(0x0FFFFFFF), 1f to Color(0x33FFFFFF),
+            start = Offset.Zero, end = Offset(size.width, size.height),
+        ),
+        topLeft = Offset(width / 2, width / 2),
+        size = Size(size.width - width, size.height - width),
+        cornerRadius = CornerRadius(radius - width / 2),
+        style = Stroke(width),
+    )
+}
+
+fun Modifier.rim(corner: Dp) = drawWithContent {
+    drawContent()
+    drawRim(corner.toPx())
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)

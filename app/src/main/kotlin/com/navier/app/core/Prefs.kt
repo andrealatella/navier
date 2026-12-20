@@ -43,6 +43,14 @@ data class Prefs(
     val showStrikes: Boolean = true,
     val showCells: Boolean = true,
     val showZones: Boolean = false,
+    val steerAlone: Boolean = true,
+    val beside: Boolean? = null,
+    val overlayDeclined: Boolean = false,
+    val overlaySmall: Boolean = false,
+    val overlayX: Float = 0f,
+    val overlayY: Float = 0.23f,
+    val overlayWideX: Float = 0.62f,
+    val overlayWideY: Float = 0f,
     val callsDay: String = "",
     val callsCount: Int = 0,
 ) {
@@ -68,6 +76,14 @@ class PrefsStore(private val context: Context, private val scope: CoroutineScope
         val showStrikes = booleanPreferencesKey("show_strikes")
         val showCells = booleanPreferencesKey("show_cells")
         val showZones = booleanPreferencesKey("show_zones")
+        val steerAlone = booleanPreferencesKey("steer_alone")
+        val beside = booleanPreferencesKey("beside")
+        val overlayDeclined = booleanPreferencesKey("overlay_declined")
+        val overlaySmall = booleanPreferencesKey("overlay_small")
+        val overlayX = floatPreferencesKey("overlay_x")
+        val overlayY = floatPreferencesKey("overlay_y")
+        val overlayWideX = floatPreferencesKey("overlay_wide_x")
+        val overlayWideY = floatPreferencesKey("overlay_wide_y")
         val callsDay = stringPreferencesKey("calls_day")
         val callsCount = intPreferencesKey("calls_count")
     }
@@ -93,6 +109,14 @@ class PrefsStore(private val context: Context, private val scope: CoroutineScope
             showStrikes = p[Keys.showStrikes] ?: base.showStrikes,
             showCells = p[Keys.showCells] ?: base.showCells,
             showZones = p[Keys.showZones] ?: base.showZones,
+            steerAlone = p[Keys.steerAlone] ?: base.steerAlone,
+            beside = p[Keys.beside],
+            overlayDeclined = p[Keys.overlayDeclined] ?: base.overlayDeclined,
+            overlaySmall = p[Keys.overlaySmall] ?: base.overlaySmall,
+            overlayX = p[Keys.overlayX] ?: base.overlayX,
+            overlayY = p[Keys.overlayY] ?: base.overlayY,
+            overlayWideX = p[Keys.overlayWideX] ?: base.overlayWideX,
+            overlayWideY = p[Keys.overlayWideY] ?: base.overlayWideY,
             callsDay = p[Keys.callsDay] ?: base.callsDay,
             callsCount = p[Keys.callsCount] ?: base.callsCount,
         )
@@ -118,6 +142,14 @@ class PrefsStore(private val context: Context, private val scope: CoroutineScope
                 p[Keys.showStrikes] = after.showStrikes
                 p[Keys.showCells] = after.showCells
                 p[Keys.showZones] = after.showZones
+                p[Keys.steerAlone] = after.steerAlone
+                if (after.beside != null) p[Keys.beside] = after.beside
+                p[Keys.overlayDeclined] = after.overlayDeclined
+                p[Keys.overlaySmall] = after.overlaySmall
+                p[Keys.overlayX] = after.overlayX
+                p[Keys.overlayY] = after.overlayY
+                p[Keys.overlayWideX] = after.overlayWideX
+                p[Keys.overlayWideY] = after.overlayWideY
                 p[Keys.callsDay] = after.callsDay
                 p[Keys.callsCount] = after.callsCount
             }

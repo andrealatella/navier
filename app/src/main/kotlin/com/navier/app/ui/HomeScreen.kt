@@ -1,5 +1,6 @@
 package com.navier.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -50,7 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -68,7 +68,8 @@ import com.navier.app.engine.Mode
 import com.navier.app.engine.RadarSource
 import com.navier.app.engine.RadarTimeline
 import com.navier.app.geo.Geo
-import com.navier.app.route.Planner
+import com.navier.app.route.Proposal
+import com.navier.app.ui.kit.Action
 import com.navier.app.ui.kit.Backdrop
 import com.navier.app.ui.kit.Glass
 import com.navier.app.ui.kit.Icon
@@ -77,12 +78,14 @@ import com.navier.app.ui.kit.LocalBackdrop
 import com.navier.app.ui.kit.LocalLiquid
 import com.navier.app.ui.kit.RoundGlass
 import com.navier.app.ui.kit.SmallIcon
+import com.navier.app.ui.kit.Tone
 import com.navier.app.ui.kit.Txt
 import com.navier.app.ui.kit.Type
 import com.navier.app.ui.kit.backdropSource
 import com.navier.app.ui.kit.glass
 import com.navier.app.ui.kit.rememberBackdrop
 import com.navier.app.ui.kit.tap
+import com.navier.app.ui.overlay.ProposalCard
 import com.navier.app.ui.panels.CellsPanel
 import com.navier.app.ui.panels.CopilotPanel
 import com.navier.app.ui.panels.ForecastPanel
@@ -92,13 +95,24 @@ import com.navier.app.ui.panels.SettingsPanel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-class Requests(val locate: () -> Unit, val chase: () -> Unit, val mic: () -> Unit, val start: () -> Unit)
+class Requests(
+    val locate: () -> Unit,
+    val chase: () -> Unit,
+    val mic: () -> Unit,
+    val start: () -> Unit,
+    val depart: () -> Unit,
+    val allowOverlay: () -> Unit,
+    val skipOverlay: () -> Unit,
+    val appInfo: () -> Unit,
+    val finish: () -> Unit,
+)
 
 private val TABS = listOf(Panel.CELLS, Panel.FORECAST, Panel.COPILOT, Panel.JOURNAL)
 private val DOCK_HEIGHT = 74.dp
 private val SIDE_WIDTH = 396.dp
 private val LOW_PANEL = 400.dp
 private val SHEET_WIDTH = 620.dp
+private val SLIM_HEIGHT = 600.dp
 
 @Composable
 fun HomeScreen(state: HomeState, ask: Requests) {
@@ -117,23 +131,24 @@ fun HomeScreen(state: HomeState, ask: Requests) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink.Base)) {
         val wide = maxWidth >= 720.dp && maxHeight >= 480.dp && maxWidth > maxHeight * 0.9f
         val low = !wide && maxHeight < 480.dp && maxWidth >= 600.dp
+        val slim = chasing && !wide && maxHeight < SLIM_HEIGHT && maxWidth < 600.dp
         SideEffect { state.wide = wide }
         val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
         val top = insets.calculateTopPadding()
         val bottom = insets.calculateBottomPadding()
         var sheet by remember { mutableStateOf(0.dp) }
 
-        MapLayer(state, backdrop, prefs, world, radar, chasing)
-        MapFrame(state, wide, low, chasing, top, bottom, sheet)
+        MapLayer(state, backdrop, prefs, world, radar, chasing, slim)
+        MapFrame(state, wide, low, slim, chasing, top, bottom, sheet)
 
         CompositionLocalProvider(LocalBackdrop provides backdrop, LocalLiquid provides prefs.liquidGlass) {
             val side = insets.calculateLeftPadding(LocalLayoutDirection.current)
             val end = insets.calculateRightPadding(LocalLayoutDirection.current)
             Box(Modifier.fillMaxSize().padding(start = side, end = end)) {
                 when {
-                    !prefs.onboarded -> Welcome(ask.start)
+                    !prefs.onboarded -> Welcome(state, ask)
                     wide -> Wide(state, world, radar, prefs, chasing, ask, top, bottom)
-                    else -> Compact(state, world, radar, prefs, chasing, low, ask, top, bottom, this@BoxWithConstraints.maxHeight) { sheet = it }
+                    else -> Compact(state, world, radar, prefs, chasing, low, slim, ask, top, bottom, this@BoxWithConstraints.maxHeight) { sheet = it }
                 }
                 val lift = when {
                     wide -> 100.dp + bottom
@@ -142,8 +157,10 @@ fun HomeScreen(state: HomeState, ask: Requests) {
                 }
                 val left = if (wide) SIDE_WIDTH + 32.dp else 14.dp
                 if (prefs.onboarded) {
-                    RoutePill(state, !chasing && state.held == null && (wide || state.panel == null), lift, left)
-                    Held(state, if (chasing && !wide && !low) lift + 120.dp else lift, left)
+                    val told = state.panel == Panel.CELLS && state.selected != null && state.selected == world.targetId
+                    RoutePill(state, !chasing && state.held == null && (wide && !told || state.panel == null), lift, left, ask.depart)
+                    Held(state, if (chasing && !wide && !low && !slim) lift + 120.dp else lift, left)
+                    OverlayAsk(state, ask, maxOf(bottom, 10.dp) + 4.dp)
                 }
             }
         }
@@ -151,7 +168,7 @@ fun HomeScreen(state: HomeState, ask: Requests) {
 }
 
 @Composable
-private fun MapLayer(state: HomeState, backdrop: Backdrop, prefs: Prefs, world: World, radar: RadarTimeline, chasing: Boolean) {
+private fun MapLayer(state: HomeState, backdrop: Backdrop, prefs: Prefs, world: World, radar: RadarTimeline, chasing: Boolean, slim: Boolean) {
     val stage = state.stage
     val graph = state.graph
     val ready by stage.ready.collectAsStateWithLifecycle()
@@ -163,7 +180,7 @@ private fun MapLayer(state: HomeState, backdrop: Backdrop, prefs: Prefs, world: 
     Box(Modifier.fillMaxSize().graphicsLayer().backdropSource(backdrop)) {
         AndroidView({ stage.view }, Modifier.fillMaxSize())
         Spacer(
-            Modifier.fillMaxWidth().height(220.dp)
+            Modifier.fillMaxWidth().height(if (slim) 64.dp else 220.dp)
                 .background(Brush.verticalGradient(0f to Color(0xEB070B16), 0.42f to Color(0xC2070B16), 1f to Color(0x00070B16))),
         )
         Spacer(
@@ -190,26 +207,30 @@ private fun MapLayer(state: HomeState, backdrop: Backdrop, prefs: Prefs, world: 
     LaunchedEffect(strikes, prefs.showStrikes) { stage.showStrikes(strikes, graph.engine.clock.now(), prefs.showStrikes) }
     LaunchedEffect(meteo, state.field, state.hour) { stage.showMeteo(meteo, state.field, state.hour) }
     LaunchedEffect(bulletin, prefs.showZones) { stage.showZones(bulletin.takeIf { prefs.showZones }) }
-    LaunchedEffect(route.route) {
-        stage.showRoute(route.route)
+    LaunchedEffect(route.route) { stage.showRoute(route.route) }
+    LaunchedEffect(route.request, route.route == null) {
         val line = route.route
         if (line != null && !state.following) stage.fit(line.path)
     }
     LaunchedEffect(route.route, state.held) { stage.showPins(listOfNotNull(route.route?.destination, state.held)) }
+    val escorted = graph.pilot.escort.collectAsStateWithLifecycle().value != null
     LaunchedEffect(world.user) {
         stage.showUser(world.user)
         val user = world.user
-        if (user != null && chasing && state.following) stage.follow(user)
+        if (user != null && chasing && state.following && !escorted) stage.follow(user)
     }
+    val area = world.user?.let { (it.lat * 100).roundToInt() to (it.lon * 70).roundToInt() }
+    LaunchedEffect(escorted, area, world.radarAt, route.route?.destination, state.following) { if (escorted && state.following) state.overview() }
 }
 
 @Composable
-private fun MapFrame(state: HomeState, wide: Boolean, low: Boolean, chasing: Boolean, top: Dp, bottom: Dp, sheet: Dp) {
+private fun MapFrame(state: HomeState, wide: Boolean, low: Boolean, slim: Boolean, chasing: Boolean, top: Dp, bottom: Dp, sheet: Dp) {
     val density = LocalDensity.current
-    LaunchedEffect(wide, low, chasing, sheet, top, bottom, state.framing) {
+    LaunchedEffect(wide, low, slim, chasing, sheet, top, bottom, state.framing) {
         with(density) {
             when {
                 wide -> state.stage.setPadding((SIDE_WIDTH + 32.dp).roundToPx(), (top + 70.dp).roundToPx(), 80.dp.roundToPx(), (bottom + 96.dp).roundToPx())
+                slim -> state.stage.setPadding(0, top.roundToPx(), 0, (bottom + maxOf(sheet, 96.dp)).roundToPx())
                 low -> {
                     val right = if (chasing) 446.dp else if (sheet > 0.dp) LOW_PANEL + 20.dp else 0.dp
                     state.stage.setPadding(0, (top + 50.dp).roundToPx(), right.roundToPx(), (bottom + if (chasing) 20.dp else 90.dp).roundToPx())
@@ -221,6 +242,8 @@ private fun MapFrame(state: HomeState, wide: Boolean, low: Boolean, chasing: Boo
         if (points != null && (wide || sheet == 0.dp)) {
             state.stage.fit(points)
             state.framing = null
+        } else if (chasing && state.following && state.graph.pilot.escort.value != null) {
+            state.overview()
         }
     }
 }
@@ -240,7 +263,7 @@ private fun rememberNow(state: HomeState): Long {
 private fun PanelContent(state: HomeState, panel: Panel, world: World, prefs: Prefs, ask: Requests) {
     val graph = state.graph
     when (panel) {
-        Panel.CELLS -> CellsPanel(state, world, graph.routes.state.collectAsStateWithLifecycle().value)
+        Panel.CELLS -> CellsPanel(state, world, graph.routes.state.collectAsStateWithLifecycle().value, ask.depart)
         Panel.FORECAST -> ForecastPanel(
             state, world, prefs,
             graph.engine.meteo.collectAsStateWithLifecycle().value,
@@ -272,17 +295,17 @@ private fun PanelContent(state: HomeState, panel: Panel, world: World, prefs: Pr
 
 @Composable
 private fun BoxScope.Compact(
-    state: HomeState, world: World, radar: RadarTimeline, prefs: Prefs, chasing: Boolean, low: Boolean, ask: Requests,
+    state: HomeState, world: World, radar: RadarTimeline, prefs: Prefs, chasing: Boolean, low: Boolean, slim: Boolean, ask: Requests,
     top: Dp, bottom: Dp, tall: Dp, onSheet: (Dp) -> Unit,
 ) {
     val now = rememberNow(state)
     val base = maxOf(bottom, 10.dp) + 4.dp
     Column(Modifier.fillMaxWidth().padding(top = top + 10.dp)) {
-        Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.Top) {
+        if (!slim) Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.Top) {
             Headline(state, world, radar, Modifier.weight(1f))
             Controls(state, ask, inline = low)
         }
-        Banners(state, world, Modifier.padding(horizontal = 14.dp).padding(top = 14.dp).widthIn(max = 480.dp))
+        Banners(state, world, Modifier.padding(horizontal = 14.dp).padding(top = if (slim) 0.dp else 14.dp).widthIn(max = 480.dp))
     }
 
     if (low) {
@@ -321,7 +344,10 @@ private fun BoxScope.Compact(
         Modifier.align(if (low) Alignment.BottomEnd else Alignment.BottomCenter).padding(horizontal = 12.dp).padding(bottom = base)
             .widthIn(max = if (low) 430.dp else 520.dp),
         enter = fadeIn() + slideInVertically(spring(0.8f, 320f)) { it }, exit = fadeOut() + slideOutVertically { it },
-    ) { ChaseHud(state, world, ask) }
+    ) {
+        if (slim) SlimHud(state, world, state.graph.listener.state.collectAsStateWithLifecycle().value, ask.mic)
+        else ChaseHud(state, world, ask)
+    }
 
     val under = base + (if (chasing || low) 0.dp else DOCK_HEIGHT + 8.dp)
     Sheet(
@@ -394,7 +420,7 @@ private fun ChaseHud(state: HomeState, world: World, ask: Requests, modifier: Mo
         graph.routes.state.collectAsStateWithLifecycle().value,
         graph.recorder.state.collectAsStateWithLifecycle().value,
         graph.listener.state.collectAsStateWithLifecycle().value,
-        ask.mic, modifier,
+        ask.mic, ask.depart, modifier,
     )
 }
 
@@ -482,6 +508,18 @@ private fun Tab(panel: Panel, selected: Boolean, modifier: Modifier, onClick: ()
 
 @Composable
 private fun Banners(state: HomeState, world: World, modifier: Modifier = Modifier) {
+    val pilot = state.graph.pilot
+    val escort by pilot.escort.collectAsStateWithLifecycle()
+    var offer by remember { mutableStateOf<Proposal?>(null) }
+    escort?.proposal?.let { offer = it }
+    AnimatedVisibility(
+        escort?.proposal != null, modifier,
+        enter = fadeIn() + slideInVertically(spring(0.72f, 360f)) { -it / 2 } + scaleIn(spring(0.72f, 360f), 0.94f),
+        exit = fadeOut() + scaleOut(targetScale = 0.96f),
+    ) {
+        offer?.let { ProposalCard(it, state.graph.engine.clock::now, pilot::accept, pilot::refuse, Modifier.fillMaxWidth().glass(Glass.FROSTED, corner = 28.dp)) }
+    }
+    if (escort?.proposal != null) return
     val alert = world.alerts.filter { it.priority <= 2 && it.id !in state.dismissed }.minByOrNull { it.priority }
     var last by remember { mutableStateOf<Alert?>(null) }
     if (alert != null) last = alert
@@ -507,9 +545,9 @@ private fun Banners(state: HomeState, world: World, modifier: Modifier = Modifie
 }
 
 @Composable
-private fun BoxScope.RoutePill(state: HomeState, allowed: Boolean, lift: Dp, left: Dp) {
+private fun BoxScope.RoutePill(state: HomeState, allowed: Boolean, lift: Dp, left: Dp, onDepart: () -> Unit) {
     val route by state.graph.routes.state.collectAsStateWithLifecycle()
-    val links = LocalUriHandler.current
+    val mode by state.graph.engine.mode.collectAsStateWithLifecycle()
     var last by remember { mutableStateOf(RouteState()) }
     val present = route.loading || route.route != null || route.error != null
     if (present) last = route
@@ -529,13 +567,21 @@ private fun BoxScope.RoutePill(state: HomeState, allowed: Boolean, lift: Dp, lef
                     else -> {
                         Txt("${Format.km(line.distanceKm)} km, ${Format.minutes(line.durationMin)}", style = Type.Label, lines = 1)
                         val risky = line.crossedCells.isNotEmpty()
-                        val note = if (risky) "Attraversa una traiettoria" else line.cellId?.let { "Verso la cella $it" } ?: "Verso il punto scelto"
+                        val note = when {
+                            risky -> Format.crossing(line)
+                            line.via != null -> "Gira intorno al temporale"
+                            else -> line.cellId?.let { "Verso la cella $it" } ?: "Verso il punto scelto"
+                        }
                         Txt(note, style = Type.Small, color = if (risky) Ink.Strong else Ink.Muted, lines = 1)
                     }
                 }
             }
-            if (line != null && last.error == null) SmallIcon(R.drawable.ic_navigate, "Apri in Google Maps") {
-                runCatching { links.openUri(Planner.mapsLink(line.destination)) }
+            if (line != null && last.error == null && !last.loading && mode == Mode.Live) Row(
+                Modifier.tap("Parti", onClick = onDepart).height(48.dp).background(Color.White, CircleShape).padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(R.drawable.ic_navigate, size = 17.dp, color = Ink.Navy)
+                Txt("Parti", Modifier.padding(start = 9.dp), style = Type.Label, color = Ink.Navy)
             }
             SmallIcon(R.drawable.ic_close, "Togli il percorso", Modifier.padding(start = 6.dp)) { state.graph.target(null) }
         }
@@ -553,8 +599,7 @@ private fun BoxScope.Held(state: HomeState, lift: Dp, left: Dp) {
     ) {
         Row(Modifier.glass(Glass.FROSTED, corner = 26.dp).padding(6.dp), Arrangement.spacedBy(4.dp)) {
             Choice("Portami qui", R.drawable.ic_route) {
-                state.graph.engine.setTarget(null)
-                state.graph.routes.toPoint(state.graph.engine.world.value, last)
+                state.graph.target(last)
                 state.held = null
             }
             Choice("Sono qui", R.drawable.ic_pin) {
@@ -562,6 +607,25 @@ private fun BoxScope.Held(state: HomeState, lift: Dp, left: Dp) {
                 state.held = null
             }
         }
+    }
+}
+
+@Composable
+private fun BoxScope.OverlayAsk(state: HomeState, ask: Requests, lift: Dp) = AnimatedVisibility(
+    state.asking, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp).padding(bottom = lift).widthIn(max = 460.dp),
+    enter = fadeIn() + slideInVertically(spring(0.8f, 380f)) { it / 2 }, exit = fadeOut(),
+) {
+    BackHandler { state.asking = false }
+    Column(Modifier.fillMaxWidth().glass(Glass.FROSTED, corner = 34.dp, lift = 20.dp).padding(22.dp)) {
+        Txt("Navier sopra Maps", style = Type.Display)
+        Txt(
+            "Per mostrare cella, fulmini e microfono mentre guidi, e per aggiornare la meta da solo, Navier deve poter apparire sopra le altre app. Scegli Navier nell'elenco e attivalo.",
+            Modifier.padding(top = 8.dp), color = Ink.Muted,
+        )
+        if (state.blocked) Restricted(ask.appInfo, Modifier.padding(top = 16.dp))
+        Action("Consenti", Modifier.fillMaxWidth().padding(top = 20.dp), onClick = ask.allowOverlay)
+        Action("Parti senza", Modifier.fillMaxWidth().padding(top = 8.dp), tone = Tone.QUIET, onClick = ask.skipOverlay)
+        Txt("Senza, ogni cambio di meta va confermato dalla notifica.", Modifier.padding(top = 12.dp), style = Type.Small, color = Ink.Faint)
     }
 }
 

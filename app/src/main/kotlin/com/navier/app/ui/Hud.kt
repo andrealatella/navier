@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,7 +26,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -41,7 +39,6 @@ import com.navier.app.core.Strike
 import com.navier.app.core.World
 import com.navier.app.engine.Mode
 import com.navier.app.geo.Geo
-import com.navier.app.route.Planner
 import com.navier.app.session.RecordingState
 import com.navier.app.ui.kit.Dot
 import com.navier.app.ui.kit.Glass
@@ -52,6 +49,10 @@ import com.navier.app.ui.kit.Type
 import com.navier.app.ui.kit.glass
 import com.navier.app.ui.kit.measure
 import com.navier.app.ui.kit.tap
+import com.navier.app.ui.overlay.CellFigure
+import com.navier.app.ui.overlay.StrikeFigure
+import com.navier.app.ui.overlay.focusCell
+import com.navier.app.ui.overlay.rememberTurn
 import com.navier.app.voice.Hearing
 import kotlin.math.PI
 import kotlin.math.abs
@@ -83,12 +84,7 @@ private fun bins(world: World, strikes: List<Strike>): FloatArray {
 fun Dial(world: World, strikes: List<Strike>, destination: LonLat?, modifier: Modifier = Modifier) {
     val here = world.user?.point
     val levels = remember(strikes, here) { bins(world, strikes) }
-    val turn = remember { mutableFloatStateOf(0f) }
-    val heading = world.user?.headingDeg
-    val unwrapped = if (heading == null) turn.floatValue
-    else turn.floatValue + Geo.signedDeviation(heading, turn.floatValue.toDouble()).toFloat()
-    androidx.compose.runtime.SideEffect { turn.floatValue = unwrapped }
-    val smooth by animateFloatAsState(unwrapped, spring(1f, 60f), label = "heading")
+    val smooth = rememberTurn(world.user?.headingDeg)
     val aim = if (here != null && destination != null) Geo.bearing(here, destination).toFloat() else null
 
     Box(
@@ -150,9 +146,10 @@ fun Hud(
     recording: RecordingState?,
     hearing: Hearing,
     onMic: () -> Unit,
+    onDepart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val links = LocalUriHandler.current
+    val escort by state.graph.pilot.escort.collectAsStateWithLifecycle()
     val mode by state.graph.engine.mode.collectAsStateWithLifecycle()
     val target = world.cell(world.targetId)
     val line = route.route
@@ -175,7 +172,7 @@ fun Hud(
                 if (line != null) {
                     val risky = line.crossedCells.isNotEmpty()
                     Txt(
-                        if (risky) "La strada attraversa il cono" else "Arrivo in ${Format.minutes(line.durationMin)}",
+                        if (risky) Format.crossing(line) else "Arrivo in ${Format.minutes(line.durationMin)}",
                         Modifier.padding(top = 4.dp), style = Type.Small, color = if (risky) Ink.Strong else Ink.AccentSoft, lines = 2,
                     )
                 }
@@ -189,11 +186,28 @@ fun Hud(
                 tint = if (recording == null) Ink.Text else Ink.Severe, onClick = state.graph::toggleRecording,
             )
             Mic(hearing, 68.dp, onMic)
-            HudKey(R.drawable.ic_navigate, "Maps", enabled = line != null) {
-                line?.let { runCatching { links.openUri(Planner.mapsLink(it.destination)) } }
-            }
+            HudKey(
+                R.drawable.ic_navigate, if (escort == null) "Parti" else "Maps", enabled = escort != null || line != null && mode == Mode.Live,
+                lit = escort == null && line != null && mode == Mode.Live, onClick = onDepart,
+            )
             HudKey(R.drawable.ic_locate, "Centra", enabled = !state.following, onClick = state::recenter)
         }
+    }
+}
+
+@Composable
+fun SlimHud(state: HomeState, world: World, hearing: Hearing, onMic: () -> Unit, modifier: Modifier = Modifier) {
+    val turn = rememberTurn(world.user?.headingDeg)
+    Row(modifier.glass(Glass.FROSTED, corner = 30.dp, lift = 14.dp).padding(start = 18.dp, top = 8.dp, bottom = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            CellFigure(world, focusCell(world), turn)
+            StrikeFigure(world, Modifier.padding(top = 2.dp))
+        }
+        Mic(hearing, 58.dp, onMic)
+        Box(
+            Modifier.padding(start = 8.dp).tap("Termina la caccia", onClick = state::endChase).size(50.dp).background(Ink.Fill, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Icon(R.drawable.ic_close, size = 20.dp, label = "Termina la caccia") }
     }
 }
 
@@ -212,11 +226,11 @@ private fun TargetSummary(world: World, target: Cell) {
 }
 
 @Composable
-private fun HudKey(icon: Int, label: String, enabled: Boolean = true, tint: Color = Ink.Text, onClick: () -> Unit) = Column(
+private fun HudKey(icon: Int, label: String, enabled: Boolean = true, tint: Color = Ink.Text, lit: Boolean = false, onClick: () -> Unit) = Column(
     Modifier.width(62.dp).tap(label, enabled = enabled, onClick = onClick),
     horizontalAlignment = Alignment.CenterHorizontally,
 ) {
-    Box(Modifier.size(50.dp).background(Ink.Fill, CircleShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(50.dp).background(if (lit) Ink.Accent else Ink.Fill, CircleShape), contentAlignment = Alignment.Center) {
         Icon(icon, size = 20.dp, color = if (enabled) tint else Ink.Faint)
     }
     Txt(label, Modifier.padding(top = 5.dp), style = Type.Tiny, color = if (enabled) Ink.Muted else Ink.Faint, lines = 1)

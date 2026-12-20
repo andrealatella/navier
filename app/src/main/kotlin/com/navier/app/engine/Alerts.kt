@@ -78,22 +78,15 @@ class CellInbound : Rule("CELL_INBOUND") {
             .filterNot { it.severity >= Config.CELL_INBOUND_SEV && overhead(world, it, Config.CELL_OVERHEAD_KM) }
             .maxByOrNull { it.severity } ?: return null
         val minutes = (cell.etaMin ?: 0.0).roundToInt()
-        val away = cell.motion?.let { Geo.compass(it.bearingDeg - 90) }
+        val away = cell.motion?.let { it.bearingDeg - 90 }
         return Draft(
             priority = 1,
             title = "Cella ${cell.id} in arrivo",
             message = "La cella ${cell.id} è in rotta su di te, arrivo stimato $minutes minuti. " +
-                "Valuta di spostarti verso ${away ?: "un lato riparato"}, fuori dalla traiettoria.",
+                "Valuta di spostarti verso ${away?.let(Geo::compass) ?: "un lato riparato"}, fuori dalla traiettoria.",
             speech = "Cella ${cell.id} in arrivo tra $minutes minuti. " +
-                "Spostati verso ${SPOKEN[away] ?: "un lato riparato"}.",
+                "Spostati verso ${away?.let(Geo::spoken) ?: "un lato riparato"}.",
             at = cell.center,
-        )
-    }
-
-    private companion object {
-        val SPOKEN = mapOf(
-            "N" to "nord", "NE" to "nord est", "E" to "est", "SE" to "sud est",
-            "S" to "sud", "SO" to "sud ovest", "O" to "ovest", "NO" to "nord ovest",
         )
     }
 }

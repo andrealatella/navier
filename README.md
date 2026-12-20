@@ -25,8 +25,11 @@ Tutto gira sul dispositivo: non servono un server né un computer.
 - **Caccia**: la mappa segue il movimento e un quadrante mostra da che lato cadono i
   fulmini, la distanza del più vicino e la posizione dell'obiettivo. Gli allarmi restano
   attivi anche con un'altra app in primo piano.
-- **Percorsi** verso il fianco di una cella o verso un punto, con avviso se la strada
-  attraversa una traiettoria prevista. La navigazione si apre in Google Maps.
+- **Percorsi** verso il fianco di una cella o verso un punto, ricalcolati a ogni nuova
+  immagine radar. Se la strada incontra un temporale, Navier cerca un giro più sicuro; se
+  non lo trova, lo segnala.
+- **Google Maps** fa da navigatore e Navier gli aggiorna la meta mentre la cella si
+  sposta.
 - **Previsione**: CAPE e shear del modello ICON-2I, allerte della Protezione Civile e
   mappa PRETEMP.
 - **Co-pilota**, facoltativo: risponde a domande scritte o a voce sui dati presenti sulla
@@ -37,8 +40,9 @@ Tutto gira sul dispositivo: non servono un server né un computer.
 
 ## Uso
 
-Al primo avvio l'app chiede la posizione e le notifiche. Entrambe si possono negare: la
-posizione si imposta anche a mano, tenendo premuto sulla mappa e scegliendo *Sono qui*.
+Al primo avvio l'app chiede la posizione, le notifiche e il permesso di comparire sopra
+Google Maps. Si possono negare tutti: la posizione si imposta anche a mano, tenendo
+premuto sulla mappa e scegliendo *Sono qui*.
 
 | Gesto | Effetto |
 | --- | --- |
@@ -47,6 +51,31 @@ posizione si imposta anche a mano, tenendo premuto sulla mappa e scegliendo *Son
 | Trascinamento sulla barra del tempo | Scorre le immagini radar |
 | Pulsante bianco con la freccia | Avvia la modalità caccia |
 | Tocco sul logo | Apre le impostazioni e lo stato delle fonti |
+
+### Con Google Maps
+
+Dopo aver scelto una cella o un punto, **Parti** apre Maps già in navigazione. Da quel
+momento:
+
+- la meta cambia se si è spostata di almeno 3 km, al massimo ogni 10 minuti e mai negli
+  ultimi minuti di strada. Un temporale sul percorso può anticipare il cambio;
+- prima di ogni cambio Navier spiega a voce il motivo e lascia 10 secondi per annullare.
+  Dalle impostazioni si può scegliere di confermare ogni volta con un tocco;
+- un riquadro sopra Maps mostra la minimappa radar, la cella, il fulmine più vicino e il
+  microfono del co-pilota. Si trascina, si riduce e con un tocco riporta a Navier;
+- sugli schermi grandi Navier e Maps si aprono fianco a fianco, senza riquadro. La
+  disposizione si può cambiare nelle impostazioni.
+
+Il riquadro e il cambio automatico richiedono il permesso *Mostra sopra altre app*. Senza,
+ogni cambio si conferma dalla notifica.
+
+Se Android blocca la voce perché l'app non viene dal Play Store, va sbloccata dalle
+informazioni dell'app: menu in alto a destra, *Consenti impostazioni con limitazioni*.
+
+Le strade sono controllate sul percorso calcolato da Navier. Maps può sceglierne uno
+diverso, per esempio per il traffico: il controllo riduce il rischio, non lo esclude.
+
+### Chiavi facoltative
 
 Nelle impostazioni si possono aggiungere due chiavi, entrambe facoltative:
 
@@ -83,21 +112,23 @@ app/src/main/kotlin/com/navier/app/
   geo/       geometria, proiezioni, lettura GeoTIFF
   source/    radar, fulmini, modello, allerte, PRETEMP
   engine/    tracciamento delle celle, fulmini, allarmi
-  route/     punti di intercetto e percorsi
+  route/     punti di intercetto, percorsi, pericoli sulla strada, cambi di meta
   copilot/   dialogo con Gemini
   voice/     sintesi e riconoscimento vocale
   session/   registrazione, replay, rapporto
-  device/    posizione, rete, servizio in primo piano, mappe offline
-  ui/        interfaccia Compose e mappa
+  device/    posizione, rete, servizio in primo piano, Google Maps, mappe offline
+  ui/        interfaccia Compose, mappa e riquadro sopra Maps
 ```
 
-Le soglie degli allarmi sono raccolte in `core/Config.kt`.
+Le soglie degli allarmi e dei cambi di meta sono raccolte in `core/Config.kt`.
 
 ## Dati e privacy
 
 L'app non ha account, statistiche o pubblicità. La posizione esce dal dispositivo solo
 come punto di partenza per il servizio di percorsi e, se il co-pilota è attivo, nelle
-richieste a Gemini. Il riconoscimento vocale usa il servizio impostato nel sistema.
+richieste a Gemini. A Google Maps Navier passa solo la meta e l'eventuale tappa. Il
+microfono si attiva solo toccando il suo pulsante. Il riconoscimento vocale usa il
+servizio impostato nel sistema.
 
 | Dato | Fonte |
 | --- | --- |

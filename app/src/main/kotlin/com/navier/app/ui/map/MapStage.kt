@@ -338,7 +338,7 @@ class MapStage(private val context: Context) {
     }
 
     private fun arrow(cell: Cell): Feature? {
-        val motion = cell.motion?.takeIf { it.speedKmh >= 5 } ?: return null
+        val motion = cell.motion?.takeIf { cell.moving } ?: return null
         val length = motion.speedKmh / 4
         val tip = Geo.destination(cell.center, motion.bearingDeg, length)
         val wing = length * 0.22

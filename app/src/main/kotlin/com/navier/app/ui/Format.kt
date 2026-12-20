@@ -1,6 +1,7 @@
 package com.navier.app.ui
 
 import com.navier.app.core.Cell
+import com.navier.app.core.Route
 import com.navier.app.core.Trend
 import com.navier.app.geo.Geo
 import java.time.Instant
@@ -27,6 +28,15 @@ object Format {
         return if (total < 60) "$total min" else "${total / 60} h ${total % 60} min"
     }
 
+    fun spokenMinutes(total: Int): String {
+        val hours = total / 60
+        val rest = total % 60
+        return listOfNotNull(
+            hours.takeIf { it > 0 }?.let { count(it, "ora", "ore") },
+            rest.takeIf { it > 0 || hours == 0 }?.let { count(it, "minuto", "minuti") },
+        ).joinToString(" e ")
+    }
+
     fun duration(seconds: Long) = if (seconds < 60) "$seconds s" else minutes(seconds / 60.0)
 
     fun bytes(value: Long) = when {
@@ -46,8 +56,11 @@ object Format {
 
     fun motion(cell: Cell): String {
         val motion = cell.motion ?: return "Moto in calcolo"
-        return if (motion.speedKmh < 5) "Quasi ferma" else "Verso ${Geo.compass(motion.bearingDeg)} a ${motion.speedKmh.roundToInt()} km/h"
+        return if (!cell.moving) "Quasi ferma" else "Verso ${Geo.compass(motion.bearingDeg)} a ${motion.speedKmh.roundToInt()} km/h"
     }
+
+    fun crossing(route: Route) =
+        if (route.crossedCells.size == 1) "Passa nella cella ${route.crossedCells.single()}" else "Passa in ${route.crossedCells.size} celle"
 
     fun trend(trend: Trend) = when (trend) {
         Trend.UP -> "In crescita"

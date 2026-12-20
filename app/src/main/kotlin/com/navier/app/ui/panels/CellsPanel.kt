@@ -28,20 +28,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.navier.app.R
 import com.navier.app.core.Cell
 import com.navier.app.core.RouteState
 import com.navier.app.core.Trend
 import com.navier.app.core.World
+import com.navier.app.engine.Mode
 import com.navier.app.geo.Geo
-import com.navier.app.route.Planner
 import com.navier.app.ui.Format
 import com.navier.app.ui.HomeState
 import com.navier.app.ui.Panel
@@ -66,7 +67,7 @@ private enum class Order { SEVERITY, DISTANCE }
 val PanelPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 24.dp)
 
 @Composable
-fun CellsPanel(state: HomeState, world: World, route: RouteState) {
+fun CellsPanel(state: HomeState, world: World, route: RouteState, onDepart: () -> Unit) {
     val cell = world.cell(state.selected)
     BackHandler(enabled = cell != null) { state.selected = null }
     AnimatedContent(
@@ -78,7 +79,7 @@ fun CellsPanel(state: HomeState, world: World, route: RouteState) {
         label = "cells",
     ) { id ->
         val shown = world.cell(id)
-        if (shown != null) CellDetail(state, world, shown, route) else CellList(state, world)
+        if (shown != null) CellDetail(state, world, shown, route, onDepart) else CellList(state, world)
     }
 }
 
@@ -141,7 +142,7 @@ private fun CellRow(cell: Cell, world: World, modifier: Modifier, onClick: () ->
 }
 
 @Composable
-private fun CellDetail(state: HomeState, world: World, cell: Cell, route: RouteState) {
+private fun CellDetail(state: HomeState, world: World, cell: Cell, route: RouteState, onDepart: () -> Unit) {
     val color = Ink.severity(cell.severity)
     val followed = world.targetId == cell.id
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(PanelPadding)) {
@@ -152,6 +153,10 @@ private fun CellDetail(state: HomeState, world: World, cell: Cell, route: RouteS
                 Txt(Format.motion(cell), style = Type.Small, color = Ink.Muted, lines = 1)
             }
             if (cell.history.size > 1) Spark(cell.history, color, Modifier.size(84.dp, 28.dp))
+        }
+        if (followed) {
+            Spacer(Modifier.height(16.dp))
+            Followed(state, cell, route, onDepart)
         }
         Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.Bottom) {
             Txt(cell.severity.toString(), style = Type.Hero, color = color)
@@ -173,8 +178,10 @@ private fun CellDetail(state: HomeState, world: World, cell: Cell, route: RouteS
             "Comportamento da supercella",
             "È longeva, intensa e devia di ${kotlin.math.abs(cell.deviationDeg ?: 0.0).roundToInt()}° dal flusso in quota. È una stima: nessuno ha osservato una rotazione.",
         )
-        Spacer(Modifier.height(18.dp))
-        Actions(state, cell, followed, route)
+        if (!followed) {
+            Spacer(Modifier.height(18.dp))
+            Action("Segui questa cella", Modifier.fillMaxWidth(), R.drawable.ic_target) { state.target(cell, true) }
+        }
         Spacer(Modifier.height(20.dp))
         val user = world.user
         val stats = buildList {
@@ -194,13 +201,10 @@ private fun CellDetail(state: HomeState, world: World, cell: Cell, route: RouteS
 }
 
 @Composable
-private fun Actions(state: HomeState, cell: Cell, followed: Boolean, route: RouteState) {
-    val links = LocalUriHandler.current
-    if (!followed) {
-        Action("Segui questa cella", Modifier.fillMaxWidth(), R.drawable.ic_target) { state.target(cell, true) }
-        return
-    }
+private fun Followed(state: HomeState, cell: Cell, route: RouteState, onDepart: () -> Unit) {
+    val mode by state.graph.engine.mode.collectAsStateWithLifecycle()
     val line = route.route?.takeIf { it.cellId == cell.id }
+    val now = remember(line) { state.graph.engine.clock.now() }
     Tile(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Txt("Cella seguita", Modifier.weight(1f), style = Type.Label)
@@ -214,18 +218,16 @@ private fun Actions(state: HomeState, cell: Cell, followed: Boolean, route: Rout
             route.loading -> Txt("Calcolo la strada", Modifier.padding(top = 14.dp), color = Ink.Muted)
             route.error != null -> Txt(route.error, Modifier.padding(top = 14.dp), color = Ink.Watch)
             line != null -> {
-                Row(Modifier.padding(top = 14.dp)) {
+                if (!line.intercept) Notice("La meta è dentro la cella", "Grandine, vento forte e fulmini. Con Intercetta resti a distanza.")
+                else if (line.crossedCells.isNotEmpty()) Notice(Format.crossing(line), "Non ho trovato un giro più sicuro. Valuta di aspettare o di scegliere un'altra cella.")
+                else if (line.late(now)) Notice("Non arrivi in tempo", "Saresti lì alle ${Format.clock(line.arrival(now))}, la cella passa alle ${Format.clock(line.meetAt ?: now)}.")
+                if (mode == Mode.Live) Action("Parti", Modifier.fillMaxWidth().padding(top = 14.dp), R.drawable.ic_navigate, onClick = onDepart)
+                Row(Modifier.padding(top = 16.dp)) {
                     Stat("Strada", Format.km(line.distanceKm), "km", Modifier.weight(1f))
                     Stat("Durata", Format.minutes(line.durationMin), "", Modifier.weight(1f))
                 }
                 line.note?.let { Txt(it, Modifier.padding(top = 10.dp), style = Type.Small, color = Ink.Muted) }
-                if (line.crossedCells.isNotEmpty()) Notice(
-                    "Il percorso attraversa una traiettoria",
-                    "Passa nel cono previsto di ${line.crossedCells.joinToString { "cella $it" }}. Valuta un'altra strada.",
-                )
-                Action("Apri in Google Maps", Modifier.fillMaxWidth().padding(top = 14.dp), R.drawable.ic_navigate) {
-                    runCatching { links.openUri(Planner.mapsLink(line.destination)) }
-                }
+                if (line.via != null) Txt("Con una tappa intermedia per girare intorno al temporale.", Modifier.padding(top = 6.dp), style = Type.Small, color = Ink.AccentSoft)
             }
         }
     }

@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -38,6 +39,7 @@ import com.navier.app.core.Health
 import com.navier.app.core.HealthState
 import com.navier.app.core.Prefs
 import com.navier.app.core.SourceId
+import com.navier.app.device.Maps
 import com.navier.app.device.OfflineArea
 import com.navier.app.engine.RadarShader
 import com.navier.app.geo.Geo
@@ -125,6 +127,26 @@ fun SettingsPanel(state: HomeState, prefs: Prefs, health: Map<SourceId, Health>,
             style = Type.Small, color = Ink.AccentSoft,
         )
         Line("Modello", prefs.geminiModel) { model -> save { it.copy(geminiModel = model) } }
+
+        Section("Google Maps")
+        ToggleRow(
+            "Cambia meta da solo", prefs.steerAlone,
+            detail = when {
+                !prefs.steerAlone -> "Ogni cambio aspetta il tuo tocco"
+                !prefs.voice || !voiceReady -> "Serve la voce: finché è spenta confermi tu"
+                else -> "Avvisa a voce e lascia 10 secondi per annullare"
+            },
+        ) { on -> save { it.copy(steerAlone = on) } }
+        val context = LocalContext.current
+        val beside = prefs.beside ?: remember { Maps.large(context) }
+        Segmented(listOf(false to "Riquadro", true to "Fianco a fianco"), beside, Modifier.padding(top = 4.dp)) { value -> save { it.copy(beside = value) } }
+        Txt(
+            if (beside) "Navier e Maps si dividono lo schermo." else "Un riquadro sopra Maps con cella, fulmini e microfono.",
+            Modifier.padding(top = 8.dp), style = Type.Small, color = Ink.Faint,
+        )
+        if (!beside && !Maps.canOverlay(context)) Action("Consenti il riquadro", Modifier.fillMaxWidth().padding(top = 12.dp), R.drawable.ic_open, Tone.QUIET) {
+            runCatching { context.startActivity(Maps.overlaySettings(context)) }
+        }
 
         Section("Percorsi")
         Secret("Chiave OpenRouteService, facoltativa", prefs.orsKey) { key -> save { it.copy(orsKey = key) } }

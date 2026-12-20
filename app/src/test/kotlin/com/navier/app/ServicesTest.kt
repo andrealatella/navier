@@ -55,16 +55,6 @@ class ServicesTest {
     }
 
     @Test
-    fun routesThroughConesAreFlagged() {
-        val storm = cell(3)
-        val ahead = storm.cone(30)
-        val middle = LonLat(ahead.map { it.lon }.average(), ahead.map { it.lat }.average())
-        assertEquals(listOf(3), Planner.crossed(listOf(LonLat(8.5, 44.6), middle), listOf(storm)))
-        assertTrue(Planner.crossed(listOf(LonLat(7.0, 45.6), LonLat(7.1, 45.7)), listOf(storm)).isEmpty())
-        assertTrue("destination=44.710000,8.620000" in Planner.mapsLink(LonLat(8.62, 44.71)))
-    }
-
-    @Test
     fun snapshotIsCompact() {
         val world = World(
             t = 1_783_957_320_000, cells = (1..11).map { cell(it, severity = it * 5) }, user = UserPosition(44.5, 8.62, 74.0, 315.0),

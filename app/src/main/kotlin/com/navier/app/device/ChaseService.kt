@@ -8,16 +8,19 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.navier.app.Graph
 import com.navier.app.MainActivity
 import com.navier.app.NavierApp
 import com.navier.app.R
 import com.navier.app.core.Alert
 import com.navier.app.core.World
 import com.navier.app.geo.Geo
+import com.navier.app.route.Proposal
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,15 +40,20 @@ class ChaseService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val graph = (application as NavierApp).graph
-        if (intent?.action == ACTION_STOP) {
-            graph.finish()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                graph.finish()
+                return START_NOT_STICKY
+            }
+            ACTION_REFUSE -> {
+                graph.pilot.refuse()
+                return START_NOT_STICKY
+            }
         }
-        val type = if (graph.location.permitted()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        val base = if (graph.location.permitted()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        val started = runCatching {
-            ServiceCompat.startForeground(this, ONGOING_ID, ongoing(graph.chasing.value, summary(graph.engine.world.value)), type)
-        }.isSuccess
+        val talking = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && graph.canTalk()
+        val started = talking && enter(graph, base or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) || enter(graph, base)
         if (!started) {
             stopSelf()
             return START_NOT_STICKY
@@ -58,6 +66,10 @@ class ChaseService : Service() {
         }
         return START_NOT_STICKY
     }
+
+    private fun enter(graph: Graph, type: Int) = runCatching {
+        ServiceCompat.startForeground(this, ONGOING_ID, ongoing(graph.chasing.value, summary(graph.engine.world.value)), type)
+    }.isSuccess
 
     override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
 
@@ -93,9 +105,12 @@ class ChaseService : Service() {
 
     companion object {
         private const val ACTION_STOP = "com.navier.app.STOP_CHASE"
+        private const val ACTION_REFUSE = "com.navier.app.REFUSE_ROUTE"
         private const val CHANNEL_ONGOING = "chase"
         private const val CHANNEL_ALERTS = "alerts"
+        private const val CHANNEL_ROUTE = "route"
         private const val ONGOING_ID = 1
+        private const val PROPOSAL_ID = 2
         private const val ALERT_ID = 100
 
         fun start(context: Context) {
@@ -112,6 +127,7 @@ class ChaseService : Service() {
                 listOf(
                     NotificationChannel(CHANNEL_ONGOING, "Caccia e registrazione", NotificationManager.IMPORTANCE_LOW),
                     NotificationChannel(CHANNEL_ALERTS, "Allarmi di sicurezza", NotificationManager.IMPORTANCE_HIGH),
+                    NotificationChannel(CHANNEL_ROUTE, "Cambi di percorso", NotificationManager.IMPORTANCE_HIGH),
                 ),
             )
         }
@@ -131,6 +147,35 @@ class ChaseService : Service() {
                     .setContentIntent(openApp(context))
                     .setAutoCancel(true)
                     .setTimeoutAfter(600_000)
+                    .build(),
+            )
+        }
+
+        fun propose(context: Context, proposal: Proposal?) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (proposal == null) {
+                manager.cancel(PROPOSAL_ID)
+                return
+            }
+            val accept = PendingIntent.getActivity(
+                context, 2, Intent(context, AcceptActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE,
+            )
+            val refuse = PendingIntent.getService(
+                context, 3, Intent(context, ChaseService::class.java).setAction(ACTION_REFUSE), PendingIntent.FLAG_IMMUTABLE,
+            )
+            manager.notify(
+                PROPOSAL_ID,
+                NotificationCompat.Builder(context, CHANNEL_ROUTE)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(proposal.title)
+                    .setContentText(proposal.detail)
+                    .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setContentIntent(accept)
+                    .addAction(0, "Cambia in Maps", accept)
+                    .addAction(0, "Annulla", refuse)
+                    .setOnlyAlertOnce(true)
+                    .setAutoCancel(true)
                     .build(),
             )
         }

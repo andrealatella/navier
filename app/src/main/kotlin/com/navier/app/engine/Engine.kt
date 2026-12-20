@@ -380,6 +380,7 @@ class Engine(
             hydroLevel = here?.let { bulletinState.value.takeIf { live }?.hydroAt(it) },
             targetId = target,
             targetDrop = tracker.severityDrop(target, Config.WEAKENING_WINDOW_S),
+            radarAt = echoTime,
         )
         val outcome = alerts.evaluate(fused, now)
         val next = fused.copy(alerts = outcome.active)

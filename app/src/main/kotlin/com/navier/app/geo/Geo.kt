@@ -20,6 +20,7 @@ object Geo {
     const val KM_PER_DEG = 111.194
     private const val MERCATOR_R = 6378137.0
     private val CARDINALS = arrayOf("N", "NE", "E", "SE", "S", "SO", "O", "NO")
+    private val SPOKEN = arrayOf("nord", "nord est", "est", "sud est", "sud", "sud ovest", "ovest", "nord ovest")
 
     fun rad(deg: Double) = deg * PI / 180.0
     fun deg(rad: Double) = rad * 180.0 / PI
@@ -50,7 +51,11 @@ object Geo {
         return LonLat(deg(l2), deg(p2))
     }
 
-    fun compass(bearing: Double): String = CARDINALS[(((bearing % 360.0) + 360.0) % 360.0 / 45.0).roundToInt() % 8]
+    private fun octant(bearing: Double) = (((bearing % 360.0) + 360.0) % 360.0 / 45.0).roundToInt() % 8
+
+    fun compass(bearing: Double): String = CARDINALS[octant(bearing)]
+
+    fun spoken(bearing: Double): String = SPOKEN[octant(bearing)]
 
     fun signedDeviation(bearing: Double, reference: Double): Double =
         ((bearing - reference + 180.0) % 360.0 + 360.0) % 360.0 - 180.0

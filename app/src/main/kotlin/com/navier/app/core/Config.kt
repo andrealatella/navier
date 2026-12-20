@@ -28,7 +28,36 @@ object Config {
     const val OSRM_URL = "https://router.project-osrm.org"
     const val ORS_URL = "https://api.openrouteservice.org"
     const val INTERCEPT_HORIZON_MIN = 30.0
+    const val INTERCEPT_HORIZON_MAX_MIN = 60.0
+    const val INTERCEPT_LATE_MIN = 10.0
     const val INTERCEPT_OFFSET_KM = 8.0
+    const val INTERCEPT_EDGE_KM = 5.0
+    const val ROAD_MIN_PER_KM = 1.2
+
+    const val HAZARD_SEV = 40
+    const val HAZARD_DBZ = 50.0
+    const val HAZARD_MARGIN_KM = 3.0
+    const val HAZARD_DETOUR_MARGIN_KM = 4.0
+    const val HAZARD_DWELL_MIN = 15.0
+    const val HAZARD_HORIZON_MIN = 60.0
+    const val HAZARD_MIN_MINUTES = 1.0
+    const val HAZARD_SOON_MS = 1_200_000L
+    const val DETOUR_TRIES = 3
+    const val DETOUR_QUICK_MIN = 8.0
+    const val DETOUR_EXTRA_MIN = 30.0
+
+    const val MAPS_PACKAGE = "com.google.android.apps.maps"
+    const val STEER_MOVE_KM = 3.0
+    const val CELL_STEADY_KMH = 5.0
+    const val STEER_INTERVAL_MS = 600_000L
+    const val STEER_FINAL_MIN = 5.0
+    const val STEER_CANCEL_MS = 10_000L
+    const val STEER_RETRY_MS = 30_000L
+    const val STEER_TURN_DEG = 20.0
+    const val STEER_ARRIVED_KM = 0.5
+    const val STEER_HANDOFF_KM = 1.5
+    const val STEER_LOST_RADARS = 3
+    const val POSITION_STALE_MS = 120_000L
 
     const val GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
     const val GEMINI_MODEL = "gemini-3.1-flash-lite"

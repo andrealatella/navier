@@ -1,6 +1,9 @@
 package com.navier.app
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import com.navier.app.copilot.Budget
 import com.navier.app.copilot.Copilot
 import com.navier.app.core.Alert
@@ -8,16 +11,23 @@ import com.navier.app.core.Cell
 import com.navier.app.core.LonLat
 import com.navier.app.core.PositionSource
 import com.navier.app.core.PrefsStore
+import com.navier.app.core.Route
 import com.navier.app.device.ChaseService
 import com.navier.app.device.LocationTracker
+import com.navier.app.device.Maps
 import com.navier.app.device.NetworkWatch
 import com.navier.app.device.OfflineAreas
 import com.navier.app.engine.Engine
 import com.navier.app.engine.Mode
+import com.navier.app.route.Goal
+import com.navier.app.route.Pilot
+import com.navier.app.route.RoadRouter
 import com.navier.app.route.RouteDesk
+import com.navier.app.route.Scout
 import com.navier.app.session.Playback
 import com.navier.app.session.Recorder
 import com.navier.app.session.SessionLibrary
+import com.navier.app.ui.overlay.MapsOverlay
 import com.navier.app.voice.Listener
 import com.navier.app.voice.Speaker
 import java.io.File
@@ -28,6 +38,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -35,6 +47,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class NavierApp : Application() {
     lateinit var graph: Graph
@@ -56,7 +69,6 @@ class Graph(private val app: Application) {
     val offline = OfflineAreas(app)
     val recorder = Recorder(scope, sessionsDir)
     val engine = Engine(scope, { prefs.state.value.radarFrames }, recorder, Playback(library))
-    val routes = RouteDesk(scope) { prefs.state.value.orsKey }
     val speaker = Speaker(app, { prefs.state.value.voice }, { prefs.state.value.voiceRate })
 
     val copilot = Copilot(
@@ -78,6 +90,25 @@ class Graph(private val app: Application) {
         if (heard == null) copilot.notUnderstood() else copilot.ask(heard, voice = true)
     }
 
+    private val visibleState = MutableStateFlow(false)
+    private val scout = Scout(RoadRouter { prefs.state.value.orsKey })
+    val routes = RouteDesk(scope, scout, { engine.world.value }, engine.clock::now)
+
+    val pilot = Pilot(
+        scope = scope,
+        desk = routes,
+        scout = scout,
+        world = engine.world,
+        now = engine.clock::now,
+        canSend = { visibleState.value || Maps.canOverlay(app) },
+        automatic = { prefs.state.value.let { it.steerAlone && it.voice } && speaker.available.value },
+        send = { Maps.navigate(app, it) },
+        announce = { text, urgent ->
+            withTimeoutOrNull(LISTENING_LIMIT_MS) { listener.state.first { !it.active } }
+            if (!speaker.announce(text, urgent) && prefs.state.value.voice) speaker.announce(text, urgent)
+        },
+    )
+
     private val manualState = MutableStateFlow(false)
     val manualPosition: StateFlow<Boolean> = manualState
 
@@ -89,11 +120,20 @@ class Graph(private val app: Application) {
     private val alertLog = MutableStateFlow(emptyList<Alert>())
     val alertHistory: StateFlow<List<Alert>> = alertLog
 
-    private var visible = false
     private var sleep: Job? = null
+    private val overlay = MapsOverlay(app, this)
 
     init {
         copilot.start()
+        pilot.start()
+        scope.launch(Dispatchers.Main) {
+            combine(visibleState, pilot.escort) { visible, escort -> !visible && escort != null }
+                .distinctUntilChanged().collect { if (it && Maps.canOverlay(app)) overlay.show() else overlay.hide() }
+        }
+        scope.launch(Dispatchers.Main) {
+            combine(visibleState, pilot.escort) { visible, escort -> escort?.proposal?.copy(deadline = null)?.takeIf { !visible } }
+                .distinctUntilChanged().collect { ChaseService.propose(app, it.takeIf { !overlay.shown }) }
+        }
         NetworkWatch(app) { engine.wakeup.signal() }
         scope.launch {
             engine.fired.collect { alert ->
@@ -101,7 +141,7 @@ class Graph(private val app: Application) {
                 if (engine.mode.value != Mode.Live) return@collect
                 speaker.alert(alert)
                 copilot.onAlert(alert)
-                if (!visible && alert.priority <= 2) ChaseService.notify(app, alert)
+                if (!visibleState.value && alert.priority <= 2) ChaseService.notify(app, alert)
             }
         }
         scope.launch {
@@ -118,12 +158,12 @@ class Graph(private val app: Application) {
     }
 
     fun onVisible() {
-        visible = true
+        visibleState.value = true
         sleep?.cancel()
         location.start()
         scope.launch {
             prefs.state.first { it.loaded }
-            if (visible) {
+            if (visibleState.value) {
                 engine.start()
                 engine.wakeup.signal()
             }
@@ -131,7 +171,7 @@ class Graph(private val app: Application) {
     }
 
     fun onHidden() {
-        visible = false
+        visibleState.value = false
         sleep?.cancel()
         sleep = scope.launch(Dispatchers.Main) {
             delay(GRACE_MS)
@@ -147,8 +187,26 @@ class Graph(private val app: Application) {
         ChaseService.start(app)
     }
 
+    fun depart(route: Route) {
+        if (manualState.value) useGps()
+        beginChase()
+        pilot.depart(route)
+    }
+
+    fun canTalk() = prefs.state.value.geminiKey.isNotBlank() &&
+        ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    fun talk() {
+        when {
+            canTalk() -> listener.toggle()
+            prefs.state.value.geminiKey.isBlank() -> speaker.say("Per il co-pilota serve una chiave Gemini. Aggiungila nelle impostazioni quando sei fermo.")
+            else -> speaker.say("Navier non può usare il microfono. Consentilo quando sei fermo.")
+        }
+    }
+
     fun endChase() {
         chaseState.value = false
+        pilot.release()
         syncService()
     }
 
@@ -173,7 +231,7 @@ class Graph(private val app: Application) {
     private fun syncService() {
         if (chaseState.value || recorder.state.value != null) return
         ChaseService.stop(app)
-        if (!visible) onHidden()
+        if (!visibleState.value) onHidden()
     }
 
     fun placeManually(point: LonLat) {
@@ -193,10 +251,18 @@ class Graph(private val app: Application) {
 
     fun target(cell: Cell?, intercept: Boolean = true) {
         engine.setTarget(cell?.id)
-        if (cell == null) routes.clear() else routes.toCell(engine.world.value, cell, intercept)
+        pilot.release()
+        if (cell == null) routes.clear() else routes.aim(Goal(cellId = cell.id, intercept = intercept))
+    }
+
+    fun target(point: LonLat) {
+        engine.setTarget(null)
+        pilot.release()
+        routes.aim(Goal(point = point))
     }
 
     fun watch(mode: Mode) {
+        pilot.release()
         routes.clear()
         if (mode != Mode.Live) recorder.stop()
         engine.switchTo(mode)
@@ -204,5 +270,6 @@ class Graph(private val app: Application) {
 
     private companion object {
         const val GRACE_MS = 20_000L
+        const val LISTENING_LIMIT_MS = 15_000L
     }
 }

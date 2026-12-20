@@ -10,9 +10,11 @@ import com.navier.app.Graph
 import com.navier.app.R
 import com.navier.app.core.Cell
 import com.navier.app.core.LonLat
+import com.navier.app.core.Route
 import com.navier.app.engine.Mode
 import com.navier.app.source.MeteoField
 import com.navier.app.ui.map.MapStage
+import com.navier.app.ui.overlay.focusCell
 
 enum class Panel(val title: String, @DrawableRes val icon: Int) {
     CELLS("Celle", R.drawable.ic_cells),
@@ -37,6 +39,9 @@ class HomeState(val graph: Graph, val stage: MapStage) : MapStage.Events {
     var framing by mutableStateOf<List<LonLat>?>(null)
     var dismissed by mutableStateOf(emptySet<String>())
     var wide by mutableStateOf(false)
+    var asking by mutableStateOf(false)
+    var introducing by mutableStateOf(false)
+    var blocked by mutableStateOf(false)
 
     fun open(next: Panel?) {
         panel = next
@@ -75,11 +80,27 @@ class HomeState(val graph: Graph, val stage: MapStage) : MapStage.Events {
         when {
             graph.chasing.value && user != null -> {
                 following = true
-                stage.follow(user, 1200)
+                if (graph.pilot.escort.value == null) stage.follow(user, 1200) else overview()
             }
             user != null -> stage.focus(user.point, 10.2)
             else -> stage.italy()
         }
+    }
+
+    fun depart(route: Route) {
+        open(null)
+        field = null
+        asking = false
+        graph.location.start()
+        graph.depart(route)
+        following = true
+        overview()
+    }
+
+    fun overview() {
+        val world = graph.engine.world.value
+        val cell = focusCell(world)
+        stage.fit(listOfNotNull(world.user?.point, graph.routes.state.value.route?.destination) + (cell?.outline ?: emptyList()))
     }
 
     fun target(cell: Cell, intercept: Boolean) {
