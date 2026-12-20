@@ -10,6 +10,12 @@ Tutto gira sul dispositivo: non servono un server né un computer.
 > giudizio di chi è sul posto. Chi guida non deve usare lo schermo. In emergenza
 > chiamare il 112.
 
+![Navier su telefono: mappa con le celle attive, dettaglio di una possibile supercella, riquadro sopra Google Maps e co-pilota](docs/np.jpg)
+
+![Navier su tablet: elenco delle celle accanto alla mappa, e Navier affiancato a Google Maps](docs/nt.jpg)
+
+*Nelle immagini i temporali, i fulmini e le risposte del co-pilota sono simulati.*
+
 ## Cosa fa
 
 - **Radar** della Protezione Civile, aggiornato ogni 5 minuti, con cronologia da
