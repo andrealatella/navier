@@ -49,8 +49,33 @@ class LightningTest {
     fun jumpNeedsHistoryAndDoubledRate() {
         assertFalse(LightningAnalyzer().analyze(Synthetic.burst(60, place, 0), 0).single().jump)
         val analyzer = LightningAnalyzer()
-        for (k in 0L..3L) analyzer.analyze(Synthetic.burst(8, place, k * 10_000), k * 10_000)
-        assertTrue(analyzer.analyze(Synthetic.burst(60, place, 50_000), 50_000).single().jump)
+        for (minute in 0L..3L) {
+            val t = minute * MINUTE
+            assertFalse(analyzer.analyze(Synthetic.burst(8, place, t), t).single().jump)
+        }
+        assertTrue(analyzer.analyze(Synthetic.burst(60, place, 4 * MINUTE), 4 * MINUTE).single().jump)
+    }
+
+    @Test
+    fun rapidTicksDoNotTriggerPrematureJumpOrCorruptBaseline() {
+        val analyzer = LightningAnalyzer()
+        for (tick in 0L..10L) {
+            val t = tick * 10_000L
+            assertFalse(analyzer.analyze(Synthetic.burst(8, place, t), t).single().jump)
+        }
+        assertFalse(analyzer.analyze(Synthetic.burst(60, place, 110_000L), 110_000L).single().jump)
+
+        val steady = LightningAnalyzer()
+        for (minute in 0L..4L) {
+            for (sec in 0L until 60L step 10L) {
+                val t = minute * MINUTE + sec * 1_000L
+                assertFalse(steady.analyze(Synthetic.burst(8, place, t), t).single().jump)
+            }
+        }
+        for (sec in 0L until 50L step 10L) {
+            val t = 5 * MINUTE + sec * 1_000L
+            assertTrue(steady.analyze(Synthetic.burst(24, place, t), t).single().jump)
+        }
     }
 
     @Test

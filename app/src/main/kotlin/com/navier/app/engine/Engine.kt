@@ -26,6 +26,7 @@ import com.navier.app.source.OutlookSource
 import com.navier.app.source.RainViewerSource
 import com.navier.app.source.TileFrame
 import com.navier.app.source.Wakeup
+import java.io.File
 import kotlin.math.max
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +83,7 @@ class Engine(
     private val historyFrames: () -> Int,
     private val recorder: Recorder,
     private val playback: Playback,
+    private val meteoCacheDir: File? = null,
 ) {
     val clock = Clock()
     val health = HealthBoard()
@@ -255,7 +257,7 @@ class Engine(
                 recorder.strikes(clock.now(), batch)
             }.run()
         }
-        launch { OpenMeteoSource(health, wakeup) { meteoState.value = it }.run() }
+        launch { OpenMeteoSource(health, wakeup, meteoCacheDir) { meteoState.value = it }.run() }
         launch { BulletinSource(health, wakeup) { bulletinState.value = it }.run() }
         launch { OutlookSource(health, wakeup) { outlookState.value = it }.run() }
         launch { tick(Config.TICK_MS) }

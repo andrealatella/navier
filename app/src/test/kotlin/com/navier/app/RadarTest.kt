@@ -9,9 +9,12 @@ import com.navier.app.engine.RadarWarp
 import com.navier.app.geo.GeoTiff
 import com.navier.app.session.FrameFile
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class RadarTest {
@@ -88,5 +91,78 @@ class RadarTest {
     fun productGridFindsLocalMaximum() {
         val grid = ProductGrid(raster, 0)
         assertEquals(54.5, grid.maxWithin(LonLat(13.62944, 46.11387), 12.0) ?: 0.0, 0.5)
+    }
+
+    @Test
+    fun geoTiffHandlesMaxRowsPerStripAndRejectsCorruptInputs() {
+        val tiff = buildSingleStripFloatTiff(
+            width = 2,
+            height = 2,
+            rowsPerStrip = 0xFFFFFFFF.toInt(),
+            compression = 1,
+            stripBytes = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putFloat(10f); putFloat(20f); putFloat(30f); putFloat(40f)
+            }.array(),
+        )
+        val decoded = GeoTiff.decode(tiff)
+        assertEquals(2, decoded.width)
+        assertEquals(2, decoded.height)
+        assertArrayEquals(floatArrayOf(10f, 20f, 30f, 40f), decoded.values, 0f)
+
+        val badLzw = buildSingleStripFloatTiff(
+            width = 2,
+            height = 2,
+            rowsPerStrip = 2,
+            compression = 5,
+            stripBytes = byteArrayOf(0x80.toByte(), 0x7F, 0xFF.toByte(), 0xFF.toByte()),
+        )
+        for (invalid in listOf(ByteArray(3), tiff.copyOf(20), badLzw)) {
+            try {
+                GeoTiff.decode(invalid)
+                fail("attesa eccezione su TIFF invalido")
+            } catch (_: IllegalArgumentException) {
+            } catch (_: IllegalStateException) {
+            }
+        }
+    }
+
+    private fun buildSingleStripFloatTiff(
+        width: Int,
+        height: Int,
+        rowsPerStrip: Int,
+        compression: Int,
+        stripBytes: ByteArray,
+    ): ByteArray {
+        val ifdOffset = 8
+        val entryCount = 11
+        val dataOffset = ifdOffset + 2 + entryCount * 12 + 4
+        val scaleOffset = dataOffset
+        val tieOffset = scaleOffset + 24
+        val stripOffset = tieOffset + 48
+        val out = ByteBuffer.allocate(stripOffset + stripBytes.size).order(ByteOrder.LITTLE_ENDIAN)
+        out.put('I'.code.toByte()).put('I'.code.toByte()).putShort(42).putInt(ifdOffset)
+        out.putShort(entryCount.toShort())
+        fun tag(id: Int, type: Int, count: Int, value: Int) {
+            out.putShort(id.toShort()).putShort(type.toShort()).putInt(count).putInt(value)
+        }
+        tag(256, 4, 1, width)
+        tag(257, 4, 1, height)
+        tag(258, 3, 1, 32)
+        tag(259, 3, 1, compression)
+        tag(273, 4, 1, stripOffset)
+        tag(277, 3, 1, 1)
+        tag(278, 4, 1, rowsPerStrip)
+        tag(279, 4, 1, stripBytes.size)
+        tag(339, 3, 1, 3)
+        tag(33550, 12, 3, scaleOffset)
+        tag(33922, 12, 6, tieOffset)
+        out.putInt(0)
+        out.position(scaleOffset)
+        out.putDouble(1000.0).putDouble(1000.0).putDouble(0.0)
+        out.position(tieOffset)
+        out.putDouble(0.0).putDouble(0.0).putDouble(0.0).putDouble(0.0).putDouble(10000.0).putDouble(0.0)
+        out.position(stripOffset)
+        out.put(stripBytes)
+        return out.array()
     }
 }

@@ -2,6 +2,7 @@ package com.navier.app.core
 
 import com.navier.app.geo.Geo
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -66,6 +67,13 @@ data class Cell(
 
     private val radiusKm get() = sqrt(areaKm2 / PI)
 
+    fun alongKm(p: LonLat): Double {
+        val bearing = Geo.rad(motion?.bearingDeg ?: 0.0)
+        val east = (p.lon - center.lon) * cos(Geo.rad(center.lat))
+        val north = p.lat - center.lat
+        return (sin(bearing) * east + cos(bearing) * north) * Geo.KM_PER_DEG
+    }
+
     fun lateralKm(p: LonLat): Double {
         val bearing = Geo.rad(motion?.bearingDeg ?: 0.0)
         val east = (p.lon - center.lon) * cos(Geo.rad(center.lat))
@@ -98,8 +106,16 @@ data class Cell(
         return ring
     }
 
-    fun reaches(point: LonLat): Boolean =
-        moving && (Geo.inRing(point, cone(60)) || Geo.inRing(point, cone(30)))
+    fun reaches(point: LonLat): Boolean {
+        val m = motion ?: return false
+        if (!moving) return false
+        if (Geo.inRing(point, cone(60)) || Geo.inRing(point, cone(30))) return true
+        val ahead = alongKm(point)
+        if (ahead < 0.0 || ahead > reachKm(m.bearingDeg) + m.speedKmh) return false
+        val lateral = lateralKm(point)
+        val sideBearing = m.bearingDeg + if (lateral > 0.0) -90.0 else 90.0
+        return abs(lateral) <= reachKm(sideBearing)
+    }
 }
 
 @Serializable

@@ -3,8 +3,11 @@ package com.navier.app.source
 import com.navier.app.core.Config
 import com.navier.app.core.LonLat
 import com.navier.app.core.SourceId
+import com.navier.app.core.Workers
 import com.navier.app.engine.Flow
 import com.navier.app.geo.Geo
+import java.io.File
+import java.io.IOException
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import kotlin.math.abs
@@ -14,6 +17,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -116,6 +120,8 @@ object MeteoMath {
 class OpenMeteoSource(
     private val health: HealthBoard,
     private val wakeup: Wakeup,
+    private val cacheDir: File? = null,
+    private val now: () -> Long = System::currentTimeMillis,
     private val onGrid: suspend (MeteoGrid) -> Unit,
 ) {
     @Serializable
@@ -133,13 +139,30 @@ class OpenMeteoSource(
         @SerialName("wind_direction_10m") val dir10: List<Double?> = emptyList(),
     )
 
+    private val cacheFile get() = cacheDir?.let { File(it, CACHE_NAME) }
+
     suspend fun run() {
         var refreshed = 0L
+        val cached = withContext(Workers.heavy) { loadCache() }
+        if (cached != null) {
+            val (savedAt, grid) = cached
+            val current = now()
+            if (grid.times.isNotEmpty() && current <= grid.times.last()) {
+                onGrid(grid)
+                refreshed = savedAt
+                if (current - savedAt < Config.METEO_REFRESH_MS) health.ok(SourceId.METEO)
+            }
+        }
         while (true) {
-            if (System.currentTimeMillis() - refreshed >= Config.METEO_REFRESH_MS) {
+            val current = now()
+            if (current - refreshed >= Config.METEO_REFRESH_MS) {
                 try {
-                    onGrid(fetch())
-                    refreshed = System.currentTimeMillis()
+                    val text = download()
+                    val grid = withContext(Workers.heavy) {
+                        parse(text).also { saveCache(current, text) }
+                    }
+                    onGrid(grid)
+                    refreshed = current
                     health.ok(SourceId.METEO)
                 } catch (e: CancellationException) {
                     throw e
@@ -151,39 +174,78 @@ class OpenMeteoSource(
         }
     }
 
-    private suspend fun fetch(): MeteoGrid {
-        val cols = ((Config.ITALY_E - Config.ITALY_W) / Config.METEO_STEP_DEG).toInt() + 1
-        val rows = ((Config.ITALY_N - Config.ITALY_S) / Config.METEO_STEP_DEG).toInt() + 1
-        val points = (0 until rows).flatMap { r ->
-            (0 until cols).map { c -> (Config.ITALY_S + r * Config.METEO_STEP_DEG) to (Config.ITALY_W + c * Config.METEO_STEP_DEG) }
-        }
+    private suspend fun download(): String {
+        val points = gridPoints()
         val url = Config.OPENMETEO_URL +
             "?latitude=" + points.joinToString(",") { it.first.toString() } +
             "&longitude=" + points.joinToString(",") { it.second.toString() } +
             "&hourly=cape,wind_speed_500hPa,wind_direction_500hPa,wind_speed_10m,wind_direction_10m," +
             "wind_speed_700hPa,wind_direction_700hPa" +
             "&models=${Config.OPENMETEO_MODEL}&wind_speed_unit=ms&forecast_days=2&timezone=UTC"
-        val locations = (Net.json.parseToJsonElement(Net.text(url)) as JsonArray)
-            .map { Net.json.decodeFromJsonElement<Location>(it).hourly }
-        require(locations.size == points.size) { "griglia incompleta" }
-        val start = locations.first().time.map { LocalDateTime.parse(it).toInstant(ZoneOffset.UTC).toEpochMilli() }
-        val nodes = locations.map { h ->
-            val hours = start.indices
-            val flows = hours.map {
-                MeteoMath.meanFlow(h.speed700.getOrNull(it), h.dir700.getOrNull(it), h.speed500.getOrNull(it), h.dir500.getOrNull(it))
+        return Net.text(url)
+    }
+
+    internal fun loadCache(): Pair<Long, MeteoGrid>? {
+        val file = cacheFile?.takeIf { it.isFile } ?: return null
+        return runCatching {
+            val raw = file.readText()
+            val cut = raw.indexOf('\n')
+            if (cut <= 0) return null
+            val savedAt = raw.substring(0, cut).toLong()
+            savedAt to parse(raw.substring(cut + 1))
+        }.getOrNull()
+    }
+
+    internal fun saveCache(savedAt: Long, text: String) {
+        val dir = cacheDir ?: return
+        val target = File(dir, CACHE_NAME)
+        try {
+            dir.mkdirs()
+            val draft = File.createTempFile("meteo", null, dir)
+            draft.writeText("$savedAt\n$text")
+            if (!draft.renameTo(target)) {
+                target.delete()
+                if (!draft.renameTo(target)) draft.delete()
             }
-            val winds = hours.map { MeteoMath.surfaceWind(h.speed10.getOrNull(it), h.dir10.getOrNull(it)) }
-            MeteoNode(
-                cape = DoubleArray(start.size) { h.cape.getOrNull(it) ?: 0.0 },
-                shear = DoubleArray(start.size) {
-                    MeteoMath.shear(h.speed500.getOrNull(it), h.dir500.getOrNull(it), h.speed10.getOrNull(it), h.dir10.getOrNull(it))
-                },
-                flowSpeed = DoubleArray(start.size) { flows[it]?.speedMs ?: 0.0 },
-                flowBearing = DoubleArray(start.size) { flows[it]?.bearingDeg ?: 0.0 },
-                windSpeed = DoubleArray(start.size) { winds[it]?.speedMs ?: 0.0 },
-                windBearing = DoubleArray(start.size) { winds[it]?.bearingDeg ?: 0.0 },
-            )
+        } catch (_: IOException) {
         }
-        return MeteoGrid(start.toLongArray(), cols, rows, nodes)
+    }
+
+    internal fun parse(text: String): MeteoGrid = parse(text, COLS, ROWS)
+
+    companion object {
+        private const val CACHE_NAME = "icon2i.json"
+        private val COLS = ((Config.ITALY_E - Config.ITALY_W) / Config.METEO_STEP_DEG).toInt() + 1
+        private val ROWS = ((Config.ITALY_N - Config.ITALY_S) / Config.METEO_STEP_DEG).toInt() + 1
+
+        private fun gridPoints(): List<Pair<Double, Double>> = (0 until ROWS).flatMap { r ->
+            (0 until COLS).map { c -> (Config.ITALY_S + r * Config.METEO_STEP_DEG) to (Config.ITALY_W + c * Config.METEO_STEP_DEG) }
+        }
+
+        internal fun parse(text: String, cols: Int, rows: Int): MeteoGrid {
+            val locations = (Net.json.parseToJsonElement(text) as JsonArray)
+                .map { Net.json.decodeFromJsonElement<Location>(it).hourly }
+            require(locations.size == cols * rows) { "griglia incompleta" }
+            val start = locations.first().time.map { LocalDateTime.parse(it).toInstant(ZoneOffset.UTC).toEpochMilli() }
+            require(start.isNotEmpty()) { "griglia vuota" }
+            val nodes = locations.map { h ->
+                val hours = start.indices
+                val flows = hours.map {
+                    MeteoMath.meanFlow(h.speed700.getOrNull(it), h.dir700.getOrNull(it), h.speed500.getOrNull(it), h.dir500.getOrNull(it))
+                }
+                val winds = hours.map { MeteoMath.surfaceWind(h.speed10.getOrNull(it), h.dir10.getOrNull(it)) }
+                MeteoNode(
+                    cape = DoubleArray(start.size) { h.cape.getOrNull(it) ?: 0.0 },
+                    shear = DoubleArray(start.size) {
+                        MeteoMath.shear(h.speed500.getOrNull(it), h.dir500.getOrNull(it), h.speed10.getOrNull(it), h.dir10.getOrNull(it))
+                    },
+                    flowSpeed = DoubleArray(start.size) { flows[it]?.speedMs ?: 0.0 },
+                    flowBearing = DoubleArray(start.size) { flows[it]?.bearingDeg ?: 0.0 },
+                    windSpeed = DoubleArray(start.size) { winds[it]?.speedMs ?: 0.0 },
+                    windBearing = DoubleArray(start.size) { winds[it]?.bearingDeg ?: 0.0 },
+                )
+            }
+            return MeteoGrid(start.toLongArray(), cols, rows, nodes)
+        }
     }
 }

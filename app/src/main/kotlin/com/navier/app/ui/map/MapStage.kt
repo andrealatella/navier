@@ -2,6 +2,7 @@ package com.navier.app.ui.map
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.RectF
 import android.view.animation.LinearInterpolator
@@ -25,6 +26,8 @@ import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -78,6 +81,9 @@ class MapStage(private val context: Context) {
     private var radarSide = 0
     private var radarOpacity = 0f
     private var shownFrame: Long? = null
+    private val radarLock = Mutex()
+    private val radarBuffers = arrayOfNulls<Bitmap>(2)
+    private var radarRow: IntArray? = null
     private var tiles = emptyList<TileFrame>()
     private var puckAt: LonLat? = null
     private var puckTurn = 0.0
@@ -219,24 +225,37 @@ class MapStage(private val context: Context) {
     }
 
     suspend fun showRadar(frame: RadarFrame, opacity: Float) {
-        val s = style ?: return
-        if (frame.t != shownFrame) {
-            val bitmap = withContext(Dispatchers.Default) { Bitmaps.radar(frame) }
-            radarSide = 1 - radarSide
-            val source = s.getSourceAs<ImageSource>("radar-$radarSide") ?: return
-            source.setCoordinates(quad(frame.grid))
-            source.setImage(bitmap)
-            shownFrame = frame.t
+        radarLock.withLock {
+            val s = style ?: return@withLock
+            if (frame.t != shownFrame) {
+                val nextSide = 1 - radarSide
+                val reuse = radarBuffers[nextSide]
+                val row = radarRow?.takeIf { it.size == frame.grid.width } ?: IntArray(frame.grid.width).also { radarRow = it }
+                val bitmap = withContext(Dispatchers.Default) { Bitmaps.radar(frame, reuse, row) }
+                radarBuffers[nextSide] = bitmap
+                val source = s.getSourceAs<ImageSource>("radar-$nextSide") ?: return@withLock
+                source.setCoordinates(quad(frame.grid))
+                source.setImage(bitmap)
+                radarSide = nextSide
+                shownFrame = frame.t
+            }
+            radarOpacity = opacity
+            set("radar-$radarSide", P.rasterOpacity(opacity))
+            set("radar-${1 - radarSide}", P.rasterOpacity(0f))
         }
-        radarOpacity = opacity
-        set("radar-$radarSide", P.rasterOpacity(opacity))
-        set("radar-${1 - radarSide}", P.rasterOpacity(0f))
     }
 
     fun hideRadar() {
         set("radar-0", P.rasterOpacity(0f))
         set("radar-1", P.rasterOpacity(0f))
         shownFrame = null
+    }
+
+    fun release() {
+        puckMotion?.cancel()
+        flashMotion?.cancel()
+        radarBuffers.fill(null)
+        radarRow = null
     }
 
     fun showTiles(frames: List<TileFrame>, index: Int, opacity: Float) {

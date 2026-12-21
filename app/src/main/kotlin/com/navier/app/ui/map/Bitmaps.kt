@@ -17,11 +17,12 @@ import com.navier.app.source.MeteoGrid
 object Bitmaps {
     val empty: Bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
 
-    fun radar(frame: RadarFrame): Bitmap {
+    fun radar(frame: RadarFrame, reuse: Bitmap? = null, rowBuffer: IntArray? = null): Bitmap {
         val w = frame.grid.width
         val h = frame.grid.height
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val row = IntArray(w)
+        val reused = reuse != null && reuse.width == w && reuse.height == h && !reuse.isRecycled
+        val bitmap = if (reused) reuse.also { it.eraseColor(0) } else Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val row = if (rowBuffer != null && rowBuffer.size == w) rowBuffer else IntArray(w)
         for (y in 0 until h) {
             val base = y * w
             var lit = false

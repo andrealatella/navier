@@ -58,9 +58,11 @@ class TrackerTest {
         assertEquals(1, cell.id)
         assertEquals(90.0, checkNotNull(cell.motion).bearingDeg, 5.0)
         assertTrue(cell.cone(30).isNotEmpty() && cell.cone(60).isNotEmpty())
-        val ahead = Geo.destination(cell.center, 90.0, 10.0)
+        val ahead = Geo.destination(cell.center, 90.0, 20.0)
+        val expectedGap = cell.gapKm(ahead)
+        assertTrue(expectedGap > 5.0 && expectedGap < 15.0)
         val eta = checkNotNull(CellTracker.etaMinutes(cell, ahead, cell.t))
-        assertEquals(10.0 / checkNotNull(cell.motion).speedKmh * 60, eta, 0.1)
+        assertEquals(expectedGap / checkNotNull(cell.motion).speedKmh * 60, eta, 0.1)
         assertEquals(eta - 4, checkNotNull(CellTracker.etaMinutes(cell, ahead, cell.t + 4 * MINUTE)), 0.1)
         assertNull(CellTracker.etaMinutes(cell, Geo.destination(cell.center, 270.0, 10.0), cell.t))
     }
@@ -170,5 +172,43 @@ class TrackerTest {
         assertEquals(-1, ordinaryWithWind(Flow(5.0, 225.0)).inflowSide)
         assertNull(ordinaryWithWind(Flow(1.5, 0.0)).inflowSide)
         assertNull(ordinaryWithWind(Flow(6.0, 270.0)).inflowSide)
+    }
+
+    @Test
+    fun largeCellKeepsIdentityAcrossCentroidShift() {
+        val tracker = CellTracker()
+        val first = tracker.update(0, Synthetic.echo(Blob(70.0, 90.0, 58.0, 22.0))).single()
+        val shifted = tracker.update(5 * MINUTE, Synthetic.echo(Blob(89.0, 90.0, 58.0, 22.0))).single()
+        assertTrue(Geo.distanceKm(first.center, shifted.center) > 12.0)
+        assertEquals(first.id, shifted.id)
+    }
+
+    @Test
+    fun largeCellAssociatesEdgeAndMultipleClusters() {
+        val cell = CellTracker().update(0, Synthetic.echo(Blob(90.0, 90.0, 60.0, 26.0))).single()
+        val eastFlank = Geo.destination(cell.center, 90.0, 17.0)
+        val westCore = Geo.destination(cell.center, 270.0, 5.0)
+        val (rate, jump) = CellTracker.lightningFor(
+            cell.center, cell.outline, cell.areaKm2,
+            listOf(Cluster(1, westCore, 40, 12.0, false), Cluster(2, eastFlank, 50, 18.0, true)),
+        )
+        assertEquals(30.0, rate, 0.1)
+        assertTrue(jump)
+
+        val justOutside = Geo.destination(cell.center, 90.0, cell.reachKm(90.0) + 5.0)
+        val (edgeRate, _) = CellTracker.lightningFor(
+            cell.center, cell.outline, cell.areaKm2,
+            listOf(Cluster(3, justOutside, 25, 9.0, false)),
+        )
+        assertEquals(9.0, edgeRate, 0.1)
+    }
+
+    @Test
+    fun wideCellReachesOffAxisUserAndUsesLeadingEdgeEta() {
+        val wide = storm(radiusKm = 12.0, motion = com.navier.app.core.Motion(60.0, 90.0))
+        val offAxisClose = Geo.destination(Geo.destination(wide.center, 90.0, 15.0), 0.0, 9.0)
+        assertTrue(wide.reaches(offAxisClose))
+        val ahead = Geo.destination(wide.center, 90.0, 22.0)
+        assertEquals(10.0, checkNotNull(CellTracker.etaMinutes(wide, ahead, 0)), 0.5)
     }
 }

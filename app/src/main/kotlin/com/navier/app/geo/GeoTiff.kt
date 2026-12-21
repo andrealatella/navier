@@ -26,9 +26,11 @@ object GeoTiff {
     private const val SAMPLE_FORMAT = 339
     private const val PIXEL_SCALE = 33550
     private const val TIE_POINT = 33922
+    private const val MAX_PIXELS = 64_000_000L
     private val TYPE_SIZES = intArrayOf(0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8)
 
     fun decode(bytes: ByteArray): Raster {
+        require(bytes.size >= 8) { "file TIFF troppo corto" }
         val buffer = ByteBuffer.wrap(bytes)
         buffer.order(
             when (String(bytes, 0, 2, Charsets.US_ASCII)) {
@@ -41,35 +43,44 @@ object GeoTiff {
         val tags = readTags(buffer)
         val width = tags.int(WIDTH)
         val height = tags.int(HEIGHT)
+        require(width > 0 && height > 0 && width.toLong() * height.toLong() <= MAX_PIXELS) { "dimensioni TIFF non valide" }
         require(tags.int(BITS) == 32 && tags.int(SAMPLE_FORMAT, 1) == 3) { "campioni TIFF non float32" }
         require(tags.int(SAMPLES, 1) == 1) { "TIFF multibanda" }
         val predictor = tags.int(PREDICTOR, 1)
         require(predictor == 1 || predictor == 3) { "predittore TIFF non supportato" }
         val offsets = tags[STRIP_OFFSETS] ?: error("TIFF a tile non supportato")
-        val counts = tags.getValue(STRIP_BYTES)
-        val rowsPerStrip = tags.int(ROWS_PER_STRIP, height)
+        val counts = tags[STRIP_BYTES] ?: error("tag TIFF $STRIP_BYTES mancante")
+        require(offsets.size == counts.size) { "strip TIFF incoerenti" }
+        val rawRowsPerStrip = tags[ROWS_PER_STRIP]?.firstOrNull()?.toLong() ?: height.toLong()
+        val rowsPerStrip = rawRowsPerStrip.coerceIn(1L, height.toLong()).toInt()
         val compression = tags.int(COMPRESSION, 1)
         val values = FloatArray(width * height)
         val strip = ByteArray(rowsPerStrip * width * 4)
         val lzw = Lzw()
         var row = 0
         for (s in offsets.indices) {
+            if (row >= height) break
             val rows = minOf(rowsPerStrip, height - row)
             val size = rows * width * 4
-            val start = offsets[s].toInt()
-            val count = counts[s].toInt()
+            val start = offsets[s].toLong()
+            val count = counts[s].toLong()
+            require(start >= 0 && count >= 0 && start + count <= bytes.size) { "strip TIFF fuori limite" }
             when (compression) {
-                1 -> System.arraycopy(bytes, start, strip, 0, size)
-                5 -> lzw.decode(bytes, start, count, strip, size)
-                8, 32946 -> inflate(bytes, start, count, strip, size)
+                1 -> {
+                    require(count >= size) { "strip TIFF troncata" }
+                    System.arraycopy(bytes, start.toInt(), strip, 0, size)
+                }
+                5 -> lzw.decode(bytes, start.toInt(), count.toInt(), strip, size)
+                8, 32946 -> inflate(bytes, start.toInt(), count.toInt(), strip, size)
                 else -> error("compressione TIFF $compression non supportata")
             }
             if (predictor == 3) undoFloatPredictor(strip, rows, width, buffer.order())
             ByteBuffer.wrap(strip, 0, size).order(buffer.order()).asFloatBuffer().get(values, row * width, rows * width)
             row += rows
         }
-        val scale = tags[PIXEL_SCALE] ?: error("TIFF senza georeferenziazione")
-        val tie = tags[TIE_POINT] ?: error("TIFF senza georeferenziazione")
+        require(row == height) { "righe TIFF incomplete" }
+        val scale = tags[PIXEL_SCALE]?.takeIf { it.size >= 2 } ?: error("TIFF senza georeferenziazione")
+        val tie = tags[TIE_POINT]?.takeIf { it.size >= 6 } ?: error("TIFF senza georeferenziazione")
         return Raster(width, height, tie[3] - tie[0] * scale[0], tie[4] + tie[1] * scale[1], scale[0], values)
     }
 
@@ -77,8 +88,11 @@ object GeoTiff {
         this[tag]?.firstOrNull()?.toInt() ?: default ?: error("tag TIFF $tag mancante")
 
     private fun readTags(buffer: ByteBuffer): Map<Int, DoubleArray> {
+        val limit = buffer.limit()
         val ifd = buffer.getInt(4)
+        require(ifd in 8..limit - 2) { "IFD TIFF non valido" }
         val entries = buffer.getShort(ifd).toInt() and 0xFFFF
+        require(ifd + 2L + entries * 12L <= limit) { "IFD TIFF troncato" }
         val tags = HashMap<Int, DoubleArray>(entries)
         for (i in 0 until entries) {
             val at = ifd + 2 + i * 12
@@ -86,8 +100,10 @@ object GeoTiff {
             val type = buffer.getShort(at + 2).toInt()
             val count = buffer.getInt(at + 4)
             val size = TYPE_SIZES.getOrElse(type) { 0 }
-            if (size == 0 || type == 2 || type == 5 || type == 10) continue
-            val base = if (size * count <= 4) at + 8 else buffer.getInt(at + 8)
+            if (size == 0 || count < 0 || type == 2 || type == 5 || type == 10) continue
+            val bytesNeeded = size.toLong() * count.toLong()
+            val base = if (bytesNeeded <= 4L) at + 8 else buffer.getInt(at + 8)
+            require(base >= 0 && base + bytesNeeded <= limit) { "tag TIFF $tag fuori limite" }
             tags[tag] = DoubleArray(count) { k ->
                 val p = base + k * size
                 when (type) {
@@ -170,13 +186,16 @@ object GeoTiff {
                     continue
                 }
                 if (previous == -1) {
+                    require(code < 256) { "codice LZW non valido" }
                     target[out++] = code.toByte()
                     previous = code
                     continue
                 }
+                require(code in 0..next && code < 4096) { "codice LZW non valido" }
                 val known = code < next
                 val entry = if (known) code else previous
                 val span = length[entry]
+                require(span > 0) { "codice LZW non valido" }
                 var node = entry
                 var write = out + span - 1
                 while (write >= out) {

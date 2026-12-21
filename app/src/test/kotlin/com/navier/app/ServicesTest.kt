@@ -1,6 +1,7 @@
 package com.navier.app
 
 import com.navier.app.copilot.Budget
+import com.navier.app.copilot.Prompts
 import com.navier.app.copilot.Snapshot
 import com.navier.app.core.Alert
 import com.navier.app.core.Cell
@@ -22,9 +23,14 @@ import com.navier.app.session.SessionEvent
 import com.navier.app.session.StrikesEvent
 import com.navier.app.session.WorldEvent
 import com.navier.app.source.BulletinParser
+import com.navier.app.source.HealthBoard
 import com.navier.app.source.MeteoMath
 import com.navier.app.source.Net
+import com.navier.app.source.OpenMeteoSource
 import com.navier.app.source.PretempParser
+import com.navier.app.source.Wakeup
+import java.io.File
+import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
 import kotlinx.serialization.json.int
@@ -148,6 +154,62 @@ class ServicesTest {
         assertEquals(HydroLevel.ORANGE, bulletin.zones.single().shown)
         assertEquals(HydroLevel.YELLOW, bulletin.hydroAt(LonLat(9.5, 45.5)))
         assertEquals(null, bulletin.hydroAt(LonLat(11.0, 45.5)))
+    }
+
+    @Test
+    fun bulletinExtractsCommitFromAtomAndStampFromPatch() {
+        val atom = """
+            <feed>
+              <entry><link href="https://github.com/pcm-dpc/repo/commit/1a573917f6650c2675ce1e7759fab97763c340bb"/></entry>
+              <entry><link href="https://github.com/pcm-dpc/repo/commit/dbdc69582b8cbfff7444d957a18cca33bd113e5c"/></entry>
+            </feed>
+        """.trimIndent()
+        assertEquals(
+            listOf("1a573917f6650c2675ce1e7759fab97763c340bb", "dbdc69582b8cbfff7444d957a18cca33bd113e5c"),
+            BulletinParser.commitShas(atom),
+        )
+        val patch = """
+            From 1a573917f6650c2675ce1e7759fab97763c340bb Mon Sep 17 00:00:00 2001
+            ---
+             files/topojson/20261221_1431_tomorrow.json | 1 +
+        """.trimIndent()
+        assertEquals("20261221_1431", BulletinParser.stamp(patch))
+        assertEquals(null, BulletinParser.stamp("files/topojson/20261221_1431_style.json | 10 +"))
+    }
+
+    @Test
+    fun openMeteoCacheRoundTripsAndSurvivesOverwrite() {
+        val dir = Files.createTempDirectory("navier-meteo-test").toFile()
+        try {
+            val source = OpenMeteoSource(HealthBoard(), Wakeup(), dir) {}
+            val cols = ((Config.ITALY_E - Config.ITALY_W) / Config.METEO_STEP_DEG).toInt() + 1
+            val rows = ((Config.ITALY_N - Config.ITALY_S) / Config.METEO_STEP_DEG).toInt() + 1
+            fun payload(cape: Int) = (0 until cols * rows).joinToString(",", "[", "]") {
+                """{"hourly":{"time":["2026-12-21T12:00"],"cape":[$cape],"wind_speed_500hPa":[20.0],"wind_direction_500hPa":[270.0],"wind_speed_700hPa":[15.0],"wind_direction_700hPa":[270.0],"wind_speed_10m":[5.0],"wind_direction_10m":[180.0]}}"""
+            }
+            source.saveCache(1_000L, payload(1200))
+            val first = checkNotNull(source.loadCache())
+            assertEquals(1_000L, first.first)
+            assertEquals(1200.0, first.second.peak(com.navier.app.source.MeteoField.CAPE, 0), 0.1)
+
+            source.saveCache(2_000L, payload(1800))
+            val second = checkNotNull(source.loadCache())
+            assertEquals(2_000L, second.first)
+            assertEquals(1800.0, second.second.peak(com.navier.app.source.MeteoField.CAPE, 0), 0.1)
+
+            File(dir, "icon2i.json").writeText("corrupt")
+            assertEquals(null, source.loadCache())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun copilotPromptMatchesConfiguredStalenessThresholds() {
+        assertEquals(900.0, Config.STALE_RADAR_S, 0.0)
+        assertEquals(900_000L, Config.RADAR_STALE_MS)
+        assertTrue("900 secondi (15 minuti)" in Prompts.SYSTEM)
+        assertTrue("180 per i fulmini" in Prompts.SYSTEM)
     }
 
     @Test

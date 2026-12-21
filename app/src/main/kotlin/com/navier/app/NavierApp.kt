@@ -1,6 +1,7 @@
 package com.navier.app
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -21,6 +22,7 @@ import com.navier.app.engine.Engine
 import com.navier.app.engine.Mode
 import com.navier.app.route.Goal
 import com.navier.app.route.Pilot
+import com.navier.app.route.Proposal
 import com.navier.app.route.RoadRouter
 import com.navier.app.route.RouteDesk
 import com.navier.app.route.Scout
@@ -32,6 +34,7 @@ import com.navier.app.ui.overlay.MapsOverlay
 import com.navier.app.voice.Listener
 import com.navier.app.voice.Speaker
 import java.io.File
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -69,7 +72,7 @@ class Graph(private val app: Application) {
     val library = SessionLibrary(sessionsDir)
     val offline = OfflineAreas(app)
     val recorder = Recorder(scope, sessionsDir)
-    val engine = Engine(scope, { prefs.state.value.radarFrames }, recorder, Playback(library))
+    val engine = Engine(scope, { prefs.state.value.radarFrames }, recorder, Playback(library), File(app.cacheDir, "meteo"))
     val speaker = Speaker(app, { prefs.state.value.voice }, { prefs.state.value.voiceRate })
 
     val copilot = Copilot(
@@ -97,8 +100,12 @@ class Graph(private val app: Application) {
     }
 
     private val visibleState = MutableStateFlow(false)
+    @Volatile
+    private var activeHost: WeakReference<Activity>? = null
     private val scout = Scout(RoadRouter { prefs.state.value.orsKey }, ElevationSource(File(app.cacheDir, "elevation")))
     val routes = RouteDesk(scope, scout, { engine.world.value }, engine.clock::now)
+
+    fun useBeside(multiWindow: Boolean = false) = multiWindow || (prefs.state.value.beside ?: Maps.large(app))
 
     val pilot = Pilot(
         scope = scope,
@@ -106,9 +113,13 @@ class Graph(private val app: Application) {
         scout = scout,
         world = engine.world,
         now = engine.clock::now,
-        canSend = { visibleState.value || Maps.canOverlay(app) },
+        canSend = { visibleState.value || (!useBeside() && Maps.canOverlay(app)) },
         automatic = { prefs.state.value.let { it.steerAlone && it.voice } && speaker.available.value },
-        send = { Maps.navigate(app, it) },
+        send = { route ->
+            val host = activeHost?.get()
+            if (host != null && visibleState.value) Maps.navigate(host, route, useBeside(host.isInMultiWindowMode))
+            else Maps.navigate(app, route)
+        },
         announce = { text, urgent ->
             withTimeoutOrNull(LISTENING_LIMIT_MS) { listener.state.first { !it.active } }
             if (!speaker.announce(text, urgent) && prefs.state.value.voice) speaker.announce(text, urgent)
@@ -134,12 +145,18 @@ class Graph(private val app: Application) {
         copilot.start()
         pilot.start()
         scope.launch(Dispatchers.Main) {
-            combine(visibleState, pilot.escort) { visible, escort -> !visible && escort != null }
-                .distinctUntilChanged().collect { if (it && Maps.canOverlay(app)) overlay.show() else overlay.hide() }
-        }
-        scope.launch(Dispatchers.Main) {
-            combine(visibleState, pilot.escort) { visible, escort -> escort?.proposal?.copy(deadline = null)?.takeIf { !visible } }
-                .distinctUntilChanged().collect { ChaseService.propose(app, it.takeIf { !overlay.shown }) }
+            var lastProposed: Proposal? = null
+            combine(visibleState, pilot.escort, prefs.state.map { it.beside }.distinctUntilChanged()) { visible, escort, beside ->
+                Triple(visible, escort, beside)
+            }.collect { (visible, escort, beside) ->
+                val useSplit = beside ?: Maps.large(app)
+                if (!visible && escort != null && !useSplit && Maps.canOverlay(app)) overlay.show() else overlay.hide()
+                val offer = escort?.proposal?.copy(deadline = null)?.takeIf { !visible && !overlay.shown.value }
+                if (offer != lastProposed) {
+                    lastProposed = offer
+                    ChaseService.propose(app, offer)
+                }
+            }
         }
         NetworkWatch(app) { engine.wakeup.signal() }
         scope.launch {
@@ -164,7 +181,8 @@ class Graph(private val app: Application) {
         }
     }
 
-    fun onVisible() {
+    fun onVisible(host: Activity? = null) {
+        if (host != null) activeHost = WeakReference(host)
         visibleState.value = true
         sleep?.cancel()
         engine.markResumed()
@@ -178,7 +196,8 @@ class Graph(private val app: Application) {
         }
     }
 
-    fun onHidden() {
+    fun onHidden(host: Activity? = null) {
+        if (host == null || activeHost?.get() === host) activeHost = null
         visibleState.value = false
         sleep?.cancel()
         sleep = scope.launch(Dispatchers.Main) {
@@ -225,6 +244,14 @@ class Graph(private val app: Application) {
         engine.stop()
         location.stop()
         speaker.hush()
+    }
+
+    fun onServiceTimeout() {
+        endChase()
+        if (!visibleState.value) {
+            engine.stop()
+            location.stop()
+        }
     }
 
     fun toggleRecording() {

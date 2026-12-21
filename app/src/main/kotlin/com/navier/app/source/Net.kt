@@ -44,9 +44,14 @@ object Net {
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun bytes(url: String): ByteArray = execute(Request.Builder().url(url).build())
+    suspend fun bytes(url: String, headers: Map<String, String> = emptyMap(), maxBytes: Int? = null): ByteArray {
+        val request = Request.Builder().url(url)
+        headers.forEach { (name, value) -> request.header(name, value) }
+        return execute(request.build(), maxBytes)
+    }
 
-    suspend fun text(url: String): String = bytes(url).decodeToString()
+    suspend fun text(url: String, headers: Map<String, String> = emptyMap(), maxBytes: Int? = null): String =
+        bytes(url, headers, maxBytes).decodeToString()
 
     suspend fun post(url: String, body: String, headers: Map<String, String> = emptyMap()): String {
         val request = Request.Builder().url(url).post(body.toRequestBody(jsonType))
@@ -54,7 +59,7 @@ object Net {
         return execute(request.build()).decodeToString()
     }
 
-    private suspend fun execute(request: Request): ByteArray = suspendCancellableCoroutine { continuation ->
+    private suspend fun execute(request: Request, maxBytes: Int? = null): ByteArray = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -65,7 +70,11 @@ object Net {
             override fun onResponse(call: Call, response: Response) {
                 val result = runCatching {
                     response.use {
-                        val body = it.body.bytes()
+                        val body = if (!it.isSuccessful || maxBytes == null) {
+                            it.body.bytes()
+                        } else {
+                            readUpTo(it.body.byteStream(), maxBytes)
+                        }
                         if (!it.isSuccessful) throw HttpFailure(it.code, body.decodeToString())
                         body
                     }
@@ -73,6 +82,17 @@ object Net {
                 if (continuation.isActive) continuation.resumeWith(result)
             }
         })
+    }
+
+    private fun readUpTo(stream: java.io.InputStream, limit: Int): ByteArray = stream.use { input ->
+        val out = ByteArray(limit)
+        var done = 0
+        while (done < limit) {
+            val read = input.read(out, done, limit - done)
+            if (read <= 0) break
+            done += read
+        }
+        if (done == limit) out else out.copyOf(done)
     }
 }
 

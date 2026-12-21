@@ -9,8 +9,23 @@ import kotlin.math.cos
 import kotlin.math.floor
 
 class LightningAnalyzer {
-    private class State(val id: Int, var center: LonLat) {
-        val rates = ArrayDeque<Double>()
+    private class State(val id: Int, var center: LonLat, var slot: Long, var currentRate: Double) {
+        val history = ArrayDeque<Pair<Long, Double>>()
+
+        fun record(now: Long, rate: Double): Boolean {
+            val bucket = Math.floorDiv(now, Config.JUMP_SLOT_MS)
+            if (bucket > slot) {
+                history.addLast(slot to currentRate)
+                while (history.isNotEmpty() && bucket - history.first().first > Config.JUMP_HISTORY_SLOTS) {
+                    history.removeFirst()
+                }
+                slot = bucket
+            }
+            currentRate = rate
+            if (rate < Config.JUMP_MIN_RATE || history.size < Config.JUMP_MIN_SLOTS) return false
+            val mean = history.map { it.second }.average()
+            return mean > 0 && rate >= Config.JUMP_FACTOR * mean
+        }
     }
 
     private var states = emptyList<State>()
@@ -35,14 +50,13 @@ class LightningAnalyzer {
         }
         val matched = adoptAll(candidates.map { it.first })
         val next = ArrayList<State>(candidates.size)
+        val bucket = Math.floorDiv(now, Config.JUMP_SLOT_MS)
         val clusters = candidates.mapIndexed { i, (center, count, rate) ->
-            val state = matched[i] ?: State(nextId++, center)
-            val trailing = state.rates.toList()
-            state.rates.addLast(rate)
-            while (state.rates.size > 16) state.rates.removeFirst()
+            val state = matched[i] ?: State(nextId++, center, bucket, rate)
+            val jump = state.record(now, rate)
             state.center = center
             next += state
-            Cluster(state.id, center, count, rate, isJump(rate, trailing))
+            Cluster(state.id, center, count, rate, jump)
         }
         states = next
         return clusters
@@ -64,12 +78,6 @@ class LightningAnalyzer {
             }
         }
         return result
-    }
-
-    private fun isJump(rate: Double, trailing: List<Double>): Boolean {
-        if (rate < Config.JUMP_MIN_RATE || trailing.size < 3) return false
-        val mean = trailing.average()
-        return mean > 0 && rate >= Config.JUMP_FACTOR * mean
     }
 }
 

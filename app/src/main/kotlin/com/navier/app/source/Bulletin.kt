@@ -64,6 +64,15 @@ object BulletinParser {
         @SerialName("Per rischio temporali") val thunderstorms: String? = null,
     )
 
+    private val COMMIT = Regex("/commit/([0-9a-f]{40})")
+    private val STAMP = Regex("topojson/(\\d{8}_\\d{4})_(?:today|tomorrow)\\.json")
+
+    fun commitShas(atom: String): List<String> =
+        COMMIT.findAll(atom).map { it.groupValues[1] }.distinct().toList()
+
+    fun stamp(patch: String): String? =
+        STAMP.findAll(patch).map { it.groupValues[1] }.maxOrNull()
+
     fun level(text: String?): HydroLevel {
         val t = text.orEmpty().uppercase()
         return when {
@@ -126,12 +135,6 @@ class BulletinSource(
     private val wakeup: Wakeup,
     private val onBulletin: suspend (Bulletin) -> Unit,
 ) {
-    @Serializable
-    private data class Commit(val sha: String = "", val files: List<File> = emptyList())
-
-    @Serializable
-    private data class File(val filename: String)
-
     private var current: String? = null
 
     suspend fun run() {
@@ -158,16 +161,20 @@ class BulletinSource(
     }
 
     private suspend fun newest(): String? {
-        val latest = Net.json.decodeFromString<List<Commit>>(Net.text("$API/commits?path=files/topojson&per_page=1"))
-        val sha = latest.firstOrNull()?.sha ?: return null
-        val commit = Net.json.decodeFromString<Commit>(Net.text("$API/commits/$sha"))
-        return commit.files.mapNotNull { STAMP.find(it.filename)?.groupValues?.get(1) }.maxOrNull()
+        val atom = Net.text("$WEB/commits/master/files/topojson.atom")
+        val headers = mapOf("Range" to "bytes=0-${PATCH_HEAD_BYTES - 1}")
+        for (sha in BulletinParser.commitShas(atom).take(MAX_COMMITS)) {
+            val patch = Net.text("$WEB/commit/$sha.patch", headers = headers, maxBytes = PATCH_HEAD_BYTES)
+            BulletinParser.stamp(patch)?.let { return it }
+        }
+        return null
     }
 
     private companion object {
         const val REPO = "pcm-dpc/DPC-Bollettini-Criticita-Idrogeologica-Idraulica"
-        const val API = "https://api.github.com/repos/$REPO"
+        const val WEB = "https://github.com/$REPO"
         const val RAW = "https://raw.githubusercontent.com/$REPO/master"
-        val STAMP = Regex("topojson/(\\d{8}_\\d{4})")
+        const val PATCH_HEAD_BYTES = 2_048
+        const val MAX_COMMITS = 4
     }
 }

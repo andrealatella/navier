@@ -42,13 +42,16 @@ import com.navier.app.ui.kit.rim
 import java.util.function.Consumer
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 class MapsOverlay(private val app: Application, private val graph: Graph) {
     private var dialog: ComponentDialog? = null
     private var frame: DragFrame? = null
     private var blurWatch: Consumer<Boolean>? = null
+    private val shownState = MutableStateFlow(false)
 
-    val shown get() = dialog != null
+    val shown: StateFlow<Boolean> = shownState
 
     fun show() {
         if (dialog != null) return
@@ -75,6 +78,7 @@ class MapsOverlay(private val app: Application, private val graph: Graph) {
         }
         dialog = next
         frame = root
+        shownState.value = true
     }
 
     fun hide() {
@@ -82,6 +86,7 @@ class MapsOverlay(private val app: Application, private val graph: Graph) {
         stopBlur(open.context)
         dialog = null
         frame = null
+        shownState.value = false
         runCatching { open.dismiss() }
     }
 

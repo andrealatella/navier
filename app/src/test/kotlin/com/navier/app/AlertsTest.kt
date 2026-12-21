@@ -109,7 +109,7 @@ class AlertsTest {
 
     @Test
     fun usualRadarDelayIsNotReported() {
-        for (minutes in 7..19) {
+        for (minutes in 7..14) {
             assertTrue(fired(World(user = user, radarAgeS = minutes * 60.0, lightningAgeS = 5.0), minutes * 600L).isEmpty())
         }
     }
@@ -117,18 +117,18 @@ class AlertsTest {
     @Test
     fun longRadarDelayIsReportedOnce() {
         fun at(minute: Int, delay: Int) = fired(World(user = user, radarAgeS = (delay + minute % 5) * 60.0 + 30, lightningAgeS = 5.0), minute * 60L)
-        assertEquals(listOf("DATA_STALE"), (0 until 40).flatMap { at(it, 17) })
-        assertTrue((40 until 60).flatMap { at(it, 8) }.isEmpty())
-        assertEquals(listOf("DATA_STALE"), (60 until 80).flatMap { at(it, 17) })
+        assertEquals(listOf("DATA_STALE"), (0 until 40).flatMap { at(it, 12) })
+        assertTrue((40 until 60).flatMap { at(it, 5) }.isEmpty())
+        assertEquals(listOf("DATA_STALE"), (60 until 80).flatMap { at(it, 12) })
     }
 
     @Test
     fun lightningStalenessDoesNotDragFreshRadarIntoStaleAlert() {
-        val active1 = engine.evaluate(World(user = user, radarAgeS = 960.0, lightningAgeS = 200.0), 0).active.single { it.rule == "DATA_STALE" }
+        val active1 = engine.evaluate(World(user = user, radarAgeS = 660.0, lightningAgeS = 200.0), 0).active.single { it.rule == "DATA_STALE" }
         assertTrue("fulmini" in active1.message && "radar" !in active1.message)
-        val active2 = engine.evaluate(World(user = user, radarAgeS = 970.0, lightningAgeS = 210.0), 10_000).active.single { it.rule == "DATA_STALE" }
+        val active2 = engine.evaluate(World(user = user, radarAgeS = 670.0, lightningAgeS = 210.0), 10_000).active.single { it.rule == "DATA_STALE" }
         assertTrue("fulmini" in active2.message && "radar" !in active2.message)
-        assertTrue("DATA_STALE" !in rules(World(user = user, radarAgeS = 980.0, lightningAgeS = 5.0), 20_000))
+        assertTrue("DATA_STALE" !in rules(World(user = user, radarAgeS = 680.0, lightningAgeS = 5.0), 20_000))
     }
 
     @Test

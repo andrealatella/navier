@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
         state.blocked = false
     }
 
-    private fun beside() = isInMultiWindowMode || (graph.prefs.state.value.beside ?: Maps.large(this))
+    private fun beside() = graph.useBeside(isInMultiWindowMode)
 
     private fun depart() {
         if (graph.pilot.escort.value != null) {
@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         stage.view.onStart()
-        graph.onVisible()
+        graph.onVisible(this)
     }
 
     override fun onResume() {
@@ -155,11 +155,12 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         graph.listener.cancel()
         stage.view.onStop()
-        graph.onHidden()
+        graph.onHidden(this)
         super.onStop()
     }
 
     override fun onDestroy() {
+        stage.release()
         stage.view.onDestroy()
         super.onDestroy()
     }

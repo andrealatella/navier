@@ -75,7 +75,10 @@ class ChaseService : Service() {
         if (rootIntent?.component?.className == MainActivity::class.java.name) (application as NavierApp).graph.onSwipedAway()
     }
 
-    override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        (application as NavierApp).graph.onServiceTimeout()
+        stopSelf()
+    }
 
     override fun onDestroy() {
         scope.cancel()
