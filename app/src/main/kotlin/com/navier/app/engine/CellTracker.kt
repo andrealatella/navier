@@ -12,14 +12,17 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 data class Flow(val speedMs: Double, val bearingDeg: Double)
 
 class CellTracker {
     private class Blob(val center: LonLat, val areaKm2: Double, val maxDbz: Double, val outline: List<LonLat>)
 
-    private class Track(val id: Int, val born: Long, var last: Long, var center: LonLat) {
+    private class Track(val id: Int, val born: Long, var last: Long, var center: LonLat, var area: Double) {
         var misses = 0
         var east: Double? = null
         var north = 0.0
@@ -38,6 +41,7 @@ class CellTracker {
         clusters: List<Cluster> = emptyList(),
         capeAt: (LonLat) -> Double? = { null },
         flowAt: (LonLat) -> Flow? = { null },
+        windAt: (LonLat) -> Flow? = { null },
         user: LonLat? = null,
         now: Long = t,
     ): List<Cell> {
@@ -47,7 +51,7 @@ class CellTracker {
             advance(track, t, blob)
             track.dbz.push(t to blob.maxDbz, 6)
             alive += track.id
-            snapshot(track, t, blob, clusters, capeAt, flowAt, user, now)
+            snapshot(track, t, blob, clusters, capeAt, flowAt, windAt, user, now)
         }
         tracks.values.removeAll { track ->
             if (track.id in alive) {
@@ -190,7 +194,7 @@ class CellTracker {
         }
         blobs.forEachIndexed { j, blob ->
             if (j !in taken) {
-                val track = Track(nextId++, t, t, blob.center)
+                val track = Track(nextId++, t, t, blob.center, blob.areaKm2)
                 tracks[track.id] = track
                 pairs += track to blob
             }
@@ -199,22 +203,33 @@ class CellTracker {
     }
 
     private fun advance(track: Track, t: Long, blob: Blob) {
-        val hours = (t - track.last) / 3_600_000.0
+        val dtMs = t - track.last
+        val hours = dtMs / 3_600_000.0
         if (hours > 0) {
-            val lat = Geo.rad((blob.center.lat + track.center.lat) / 2)
-            val east = (blob.center.lon - track.center.lon) * Geo.KM_PER_DEG * cos(lat) / hours
-            val north = (blob.center.lat - track.center.lat) * Geo.KM_PER_DEG / hours
-            val previous = track.east
-            if (previous == null) {
-                track.east = east
-                track.north = north
-            } else {
-                track.east = 0.5 * east + 0.5 * previous
-                track.north = 0.5 * north + 0.5 * track.north
+            val rawRatio = max(track.area, blob.areaKm2) / min(track.area, blob.areaKm2).coerceAtLeast(1e-6)
+            val ratio = rawRatio.pow(min(1.0, Config.RADAR_SLOT_MS.toDouble() / dtMs))
+            val alpha = when {
+                ratio <= Config.TRACK_AREA_STABLE -> 0.5
+                ratio >= Config.TRACK_AREA_JUMP -> 0.0
+                else -> 0.5 * (Config.TRACK_AREA_JUMP - ratio) / (Config.TRACK_AREA_JUMP - Config.TRACK_AREA_STABLE)
+            }
+            if (alpha > 0.0) {
+                val lat = Geo.rad((blob.center.lat + track.center.lat) / 2)
+                val east = (blob.center.lon - track.center.lon) * Geo.KM_PER_DEG * cos(lat) / hours
+                val north = (blob.center.lat - track.center.lat) * Geo.KM_PER_DEG / hours
+                val previous = track.east
+                if (previous == null) {
+                    track.east = east
+                    track.north = north
+                } else {
+                    track.east = alpha * east + (1.0 - alpha) * previous
+                    track.north = alpha * north + (1.0 - alpha) * track.north
+                }
             }
         }
         track.last = t
         track.center = blob.center
+        track.area = blob.areaKm2
     }
 
     private fun motionOf(track: Track): Motion? {
@@ -251,6 +266,18 @@ class CellTracker {
             .takeIf { abs(it) >= Config.SUPERCELL_DEVIATION_DEG }
     }
 
+    private fun inflowSide(motion: Motion?, deviation: Double?, wind: Flow?): Int? {
+        if (motion == null || motion.speedKmh < Config.CELL_STEADY_KMH) return null
+        if (deviation != null && deviation != 0.0) return if (deviation > 0) 1 else -1
+        if (wind == null) return null
+        val cross = -wind.speedMs * sin(Geo.rad(wind.bearingDeg - motion.bearingDeg))
+        return when {
+            cross >= Config.INFLOW_MIN_MS -> 1
+            cross <= -Config.INFLOW_MIN_MS -> -1
+            else -> null
+        }
+    }
+
     private fun snapshot(
         track: Track,
         t: Long,
@@ -258,6 +285,7 @@ class CellTracker {
         clusters: List<Cluster>,
         capeAt: (LonLat) -> Double?,
         flowAt: (LonLat) -> Flow?,
+        windAt: (LonLat) -> Flow?,
         user: LonLat?,
         now: Long,
     ): Cell {
@@ -269,6 +297,7 @@ class CellTracker {
         val severity = Severity.score(blob.maxDbz, rate, blob.areaKm2, trend, cape)
         track.severity.push(t to severity, 32)
         val deviation = supercell(track, t, motion, rate, flowAt(blob.center))
+        val inflow = inflowSide(motion, deviation, windAt(blob.center))
         val cell = Cell(
             id = track.id,
             t = t,
@@ -281,6 +310,7 @@ class CellTracker {
             strikesPerMin = rate,
             cape = cape,
             deviationDeg = deviation,
+            inflowSide = inflow,
             trend = trend,
             jump = cluster?.jump == true,
             supercell = deviation != null,

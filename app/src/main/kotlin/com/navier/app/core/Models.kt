@@ -3,6 +3,7 @@ package com.navier.app.core
 import com.navier.app.geo.Geo
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.serialization.Serializable
 
@@ -47,6 +48,7 @@ data class Cell(
     val cape: Double? = null,
     val poh: Double? = null,
     val deviationDeg: Double? = null,
+    val inflowSide: Int? = null,
     val trend: Trend = Trend.STEADY,
     val etaMin: Double? = null,
     val jump: Boolean = false,
@@ -55,7 +57,21 @@ data class Cell(
 ) {
     val moving get() = motion != null && motion.speedKmh >= Config.CELL_STEADY_KMH
 
+    val preferredFlank: Int?
+        get() = when {
+            !moving -> null
+            supercell && deviationDeg != null && deviationDeg != 0.0 -> if (deviationDeg > 0) 1 else -1
+            else -> inflowSide
+        }
+
     private val radiusKm get() = sqrt(areaKm2 / PI)
+
+    fun lateralKm(p: LonLat): Double {
+        val bearing = Geo.rad(motion?.bearingDeg ?: 0.0)
+        val east = (p.lon - center.lon) * cos(Geo.rad(center.lat))
+        val north = p.lat - center.lat
+        return (sin(bearing) * north - cos(bearing) * east) * Geo.KM_PER_DEG
+    }
 
     fun edgeKm(p: LonLat): Double = if (outline.size > 2) Geo.distanceToRingKm(p, outline) else Double.MAX_VALUE
 

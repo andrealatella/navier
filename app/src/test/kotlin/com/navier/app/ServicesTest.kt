@@ -158,5 +158,9 @@ class ServicesTest {
         val flow = checkNotNull(MeteoMath.meanFlow(10.0, 270.0, 20.0, 270.0))
         assertEquals(15.0, flow.speedMs, 1e-9)
         assertEquals(90.0, flow.bearingDeg, 1e-9)
+        val wind = checkNotNull(MeteoMath.surfaceWind(6.0, 135.0))
+        assertEquals(6.0, wind.speedMs, 1e-9)
+        assertEquals(315.0, wind.bearingDeg, 1e-9)
+        assertEquals(null, MeteoMath.surfaceWind(null, 135.0))
     }
 }

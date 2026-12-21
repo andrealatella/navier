@@ -32,6 +32,8 @@ object Config {
     const val INTERCEPT_LATE_MIN = 10.0
     const val INTERCEPT_OFFSET_KM = 8.0
     const val INTERCEPT_EDGE_KM = 5.0
+    const val INFLOW_MIN_MS = 2.5
+    const val INFLOW_EXTRA_MIN = 15.0
     const val ROAD_MIN_PER_KM = 1.2
 
     const val HAZARD_SEV = 40
@@ -92,6 +94,8 @@ object Config {
     const val MIN_AREA_KM2 = 20.0
     const val TRACK_GATE_KMH = 140.0
     const val TRACK_MAX_MISSES = 2
+    const val TRACK_AREA_STABLE = 1.20
+    const val TRACK_AREA_JUMP = 1.65
     const val CONE_HALF_30_DEG = 20.0
     const val CONE_HALF_60_DEG = 30.0
     const val SIMPLIFY_M = 1_110.0
@@ -118,7 +122,7 @@ object Config {
     const val SUPERCELL_MIN_FLOW_MS = 5.0
 
     const val STRIKE_WINDOW_MS = 900_000L
-    const val CLUSTER_EPS_DEG = 0.07
+    const val CLUSTER_EPS_KM = 6.0
     const val CLUSTER_MIN_SAMPLES = 6
     const val CLUSTER_WINDOW_MS = 600_000L
     const val JUMP_MIN_RATE = 10.0
@@ -131,6 +135,7 @@ object Config {
     const val CELL_INBOUND_SEV = 50
     const val CELL_INBOUND_OFF_SEV = 40
     const val CELL_INBOUND_ETA_MIN = 15.0
+    const val ESCAPE_CLEAR_KM = 5.0
     const val CELL_OVERHEAD_KM = 2.0
     const val CELL_OVERHEAD_OFF_KM = 4.0
     const val HAIL_DBZ_P2 = 55.0

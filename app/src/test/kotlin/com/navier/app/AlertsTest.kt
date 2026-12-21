@@ -7,6 +7,7 @@ import com.navier.app.core.Motion
 import com.navier.app.core.UserPosition
 import com.navier.app.core.World
 import com.navier.app.engine.AlertEngine
+import com.navier.app.geo.Geo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -153,5 +154,40 @@ class AlertsTest {
         val alert = engine.evaluate(world, 0).active.single { it.rule == "CELL_WEAKENING" }
         assertTrue("si sta indebolendo" in alert.title)
         assertTrue("CELL_WEAKENING" !in AlertEngine().evaluate(world.copy(targetDrop = 0.1), 0).active.map { it.rule })
+    }
+
+    @Test
+    fun inboundEscapePrefersCloserSideAndAvoidsOtherCells() {
+        val base = LonLat(8.8, 45.0)
+        fun inbound(at: LonLat = base, supercell: Boolean = false, deviation: Double? = null) = cell(
+            id = 1, severity = 65, eta = 10.0, at = at,
+        ).copy(motion = Motion(40.0, 90.0), supercell = supercell, deviationDeg = deviation)
+
+        fun alertFor(u: UserPosition, vararg cells: Cell) =
+            AlertEngine().evaluate(World(cells = cells.toList(), user = u), 0).active.single { it.rule == "CELL_INBOUND" }
+
+        val southUser = UserPosition(44.97, 9.0)
+        val southAlert = alertFor(southUser, inbound())
+        assertTrue(southAlert.message, "verso S," in southAlert.message)
+        assertTrue(southAlert.speech, "verso sud." in southAlert.speech)
+
+        val northUser = UserPosition(45.03, 9.0)
+        val northAlert = alertFor(northUser, inbound())
+        assertTrue(northAlert.message, "verso N," in northAlert.message)
+        assertTrue(northAlert.speech, "verso nord." in northAlert.speech)
+
+        val blockerSouth = cell(id = 2, severity = 60, dbz = 58.0, at = Geo.destination(southUser.point, 180.0, 10.0))
+            .copy(motion = null)
+        val detoured = alertFor(southUser, inbound(), blockerSouth)
+        assertTrue(detoured.message, "verso N," in detoured.message)
+
+        val centerUser = UserPosition(45.0, 9.0)
+        assertTrue("verso S," in alertFor(centerUser, inbound(supercell = true, deviation = 35.0)).message)
+        assertTrue("verso N," in alertFor(centerUser, inbound(supercell = true, deviation = -35.0)).message)
+
+        val drivingNE = UserPosition(45.0, 9.0, speedKmh = 60.0, headingDeg = 45.0)
+        val drivingSE = UserPosition(45.0, 9.0, speedKmh = 60.0, headingDeg = 135.0)
+        assertTrue("verso N," in alertFor(drivingNE, inbound()).message)
+        assertTrue("verso S," in alertFor(drivingSE, inbound()).message)
     }
 }

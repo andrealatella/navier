@@ -125,4 +125,50 @@ class TrackerTest {
         assertTrue(checkNotNull(tracker.severityDrop(id, 900.0)) > 0.3)
         assertNotNull(tracker.severityDrop(id, 900.0))
     }
+
+    @Test
+    fun mergeAndSplitDoNotCorruptMotion() {
+        val tracker = CellTracker()
+        var steady: Cell? = null
+        for (k in 0 until 4) {
+            steady = tracker.update(k * 5 * MINUTE, Synthetic.echo(Blob(60.0 + 5 * k, 90.0, 58.0, 12.0))).single()
+        }
+        val before = checkNotNull(checkNotNull(steady).motion)
+        assertEquals(90.0, before.bearingDeg, 3.0)
+
+        val merged = tracker.update(
+            4 * 5 * MINUTE,
+            Synthetic.echo(Blob(80.0, 90.0, 58.0, 12.0), Blob(80.0, 72.0, 58.0, 15.0)),
+        ).single()
+        assertEquals(before.bearingDeg, checkNotNull(merged.motion).bearingDeg, 5.0)
+        assertEquals(before.speedKmh, checkNotNull(merged.motion).speedKmh, 5.0)
+
+        val split = tracker.update(5 * 5 * MINUTE, Synthetic.echo(Blob(85.0, 90.0, 58.0, 12.0))).single()
+        assertEquals(before.bearingDeg, checkNotNull(split.motion).bearingDeg, 5.0)
+        assertEquals(before.speedKmh, checkNotNull(split.motion).speedKmh, 5.0)
+    }
+
+    @Test
+    fun inflowSideFollowsSupercellDeviationAndSurfaceWind() {
+        assertEquals(1, storm(flow = Flow(15.0, 50.0)).inflowSide)
+        assertEquals(-1, storm(flow = Flow(15.0, 130.0)).inflowSide)
+
+        fun ordinaryWithWind(wind: Flow?): Cell {
+            val tracker = CellTracker()
+            var last: Cell? = null
+            for (k in 0 until 4) {
+                last = tracker.update(
+                    t = k * 5 * MINUTE,
+                    grid = Synthetic.echo(Blob(60.0 + 5 * k, 90.0, 56.0)),
+                    windAt = { wind },
+                ).single()
+            }
+            return checkNotNull(last)
+        }
+
+        assertEquals(1, ordinaryWithWind(Flow(5.0, 315.0)).inflowSide)
+        assertEquals(-1, ordinaryWithWind(Flow(5.0, 225.0)).inflowSide)
+        assertNull(ordinaryWithWind(Flow(1.5, 0.0)).inflowSide)
+        assertNull(ordinaryWithWind(Flow(6.0, 270.0)).inflowSide)
+    }
 }

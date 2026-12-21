@@ -11,11 +11,9 @@ import com.navier.app.source.Ground
 import com.navier.app.ui.Format
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -31,7 +29,13 @@ class Goal(val cellId: Int? = null, val point: LonLat? = null, val intercept: Bo
 class Intercept(val point: LonLat, val projected: Boolean, val side: Int?, val stand: Stand?, val note: (Double) -> String)
 
 object Planner {
-    fun intercept(cell: Cell, user: LonLat?, at: Long = cell.t + HORIZON_MS, side: Int? = null): Intercept {
+    fun intercept(
+        cell: Cell,
+        user: LonLat?,
+        at: Long = cell.t + HORIZON_MS,
+        side: Int? = null,
+        preferInflow: Boolean = true,
+    ): Intercept {
         val motion = cell.motion
         if (motion == null || !cell.moving) {
             val state = if (motion == null) "Moto non ancora noto" else "Cella quasi ferma"
@@ -40,21 +44,26 @@ object Planner {
             val stand = Stand(cell, at, away, offsetKm(cell, away))
             return Intercept(stand.spot(0.0, 0.0), false, null, stand) { km -> "$state: ti porto a ${km.roundToInt()} km dal nucleo, dal tuo lato." }
         }
-        val lateral = user?.let { lateralKm(cell, it) } ?: -1.0
-        val chosen = side?.takeIf { abs(lateral) < SIDE_SWITCH_KM } ?: if (lateral > 0) -1 else 1
+        val lateral = user?.let { cell.lateralKm(it) } ?: -1.0
+        val userSide = if (lateral > 0) -1 else 1
+        val inflow = cell.preferredFlank
+        val chosen = when {
+            preferInflow && inflow != null -> inflow
+            else -> side?.takeIf { abs(lateral) < SIDE_SWITCH_KM } ?: userSide
+        }
         val flank = motion.bearingDeg + 90 * chosen
         val stand = Stand(cell, at, flank, offsetKm(cell, flank))
-        return Intercept(stand.spot(0.0, 0.0), true, chosen, stand) { km -> "Fianco ${Geo.compass(flank)}, a ${km.roundToInt()} km dal nucleo, dove sarà alle ${Format.clock(at)}." }
+        return Intercept(stand.spot(0.0, 0.0), true, chosen, stand) { km ->
+            val tag = when {
+                inflow == null -> ""
+                chosen == inflow -> " (lato afflusso)"
+                else -> " (lato precipitazioni; afflusso a ${Geo.compass(motion.bearingDeg + 90 * inflow)})"
+            }
+            "Fianco ${Geo.compass(flank)}$tag, a ${km.roundToInt()} km dal nucleo, dove sarà alle ${Format.clock(at)}."
+        }
     }
 
     fun offsetKm(cell: Cell, bearing: Double) = max(Config.INTERCEPT_OFFSET_KM, cell.reachKm(bearing) + Config.INTERCEPT_EDGE_KM)
-
-    private fun lateralKm(cell: Cell, user: LonLat): Double {
-        val bearing = Geo.rad(cell.motion?.bearingDeg ?: 0.0)
-        val east = (user.lon - cell.center.lon) * cos(Geo.rad(cell.center.lat))
-        val north = user.lat - cell.center.lat
-        return (sin(bearing) * north - cos(bearing) * east) * Geo.KM_PER_DEG
-    }
 
     fun meeting(now: Long, planned: Long?, travelMin: Double): Long {
         val left = planned?.let { (it - now) / 60_000.0 }
@@ -81,28 +90,74 @@ object Planner {
 
 class Scout(private val router: Router, private val ground: Ground = Ground { null }) {
     private class Leg(val track: Track, val danger: Danger, val vista: Vista? = null)
+    private class FlankPick(val spot: Intercept, val leg: Leg? = null, val choice: Choice? = null)
 
     suspend fun plan(goal: Goal, world: World, now: Long, travelMin: Double? = null): Route = coroutineScope {
         val start = checkNotNull(world.user) { "posizione assente" }.point
         val cell = world.cell(goal.cellId)
+        val avoid = avoided(goal, world)
+        var initialLeg: Leg? = null
+        var initialChoice: Choice? = null
         val spot = when {
             cell == null -> null
             goal.intercept -> {
                 val meetAt = Planner.meeting(now, goal.meetAt, travelMin ?: (Geo.distanceKm(start, cell.center) * Config.ROAD_MIN_PER_KM))
                 goal.meetAt = meetAt
-                Planner.intercept(cell, start, meetAt, goal.side).also { goal.side = it.side ?: goal.side }
+                val picked = chooseFlank(goal, cell, start, meetAt, avoid, now)
+                initialLeg = picked.leg
+                initialChoice = picked.choice
+                picked.spot.also { goal.side = it.side ?: goal.side }
             }
             else -> null
         }
         val aim = spot?.point ?: goal.point ?: checkNotNull(cell) { "cella assente" }.center
-        val avoid = avoided(goal, world)
         val leg = spot?.stand?.let { stand ->
             val lookout = async { withTimeoutOrNull(Config.VANTAGE_BUDGET_MS) { attempt { ground.around(stand.frame())?.let { Lookout(it, stand) } } } }
-            keep(goal, stand, start, avoid, now, lookout) ?: search(goal, spot, stand, start, avoid, now, lookout)
-        } ?: leg(start, aim, avoid, now)
+            keep(goal, stand, start, avoid, now, lookout) ?: search(goal, spot, stand, start, avoid, now, lookout, initialLeg)
+        } ?: initialLeg ?: leg(start, aim, avoid, now)
         goal.perch = leg.vista?.takeIf { it.chosen }?.let { Perch(leg.track.end, it) }
-        around(start, leg.track, leg.danger, avoid, now).route(goal, world, now, spot, leg.vista)
+        val choice = if (initialChoice != null && initialLeg != null && leg.track === initialLeg.track) initialChoice
+        else around(start, leg.track, leg.danger, avoid, now)
+        choice.route(goal, world, now, spot, leg.vista)
     }
+
+    private suspend fun chooseFlank(
+        goal: Goal,
+        cell: Cell,
+        start: LonLat,
+        meetAt: Long,
+        avoid: List<Cell>,
+        now: Long,
+    ): FlankPick {
+        val preferred = Planner.intercept(cell, start, meetAt, goal.side, preferInflow = true)
+        val userSide = if (cell.lateralKm(start) > 0) -1 else 1
+        if (cell.preferredFlank == null || preferred.side == null || preferred.side == userSide) return FlankPick(preferred)
+
+        val fallback = Planner.intercept(cell, start, meetAt, side = null, preferInflow = false)
+        val inflowLeg = leg(start, preferred.point, avoid, now)
+        val inflowChoice = around(start, inflowLeg.track, inflowLeg.danger, avoid, now)
+        val userLeg = leg(start, fallback.point, avoid, now)
+        val userChoice = around(start, userLeg.track, userLeg.danger, avoid, now)
+
+        val inflowLate = preferred.projected && isLate(now, meetAt, inflowChoice.track.durationMin)
+        val userLate = fallback.projected && isLate(now, meetAt, userChoice.track.durationMin)
+        val extraLimit = when (goal.side) {
+            preferred.side -> Config.INFLOW_EXTRA_MIN + INFLOW_HYSTERESIS_MIN
+            fallback.side -> Config.INFLOW_EXTRA_MIN - INFLOW_HYSTERESIS_MIN
+            else -> Config.INFLOW_EXTRA_MIN
+        }
+        val keepInflow = when {
+            inflowChoice.danger.clear && !userChoice.danger.clear -> true
+            !inflowChoice.danger.clear && userChoice.danger.clear -> false
+            !inflowChoice.danger.clear -> inflowChoice.danger.total < userChoice.danger.total
+            inflowLate && !userLate -> false
+            else -> inflowChoice.track.durationMin - userChoice.track.durationMin <= extraLimit
+        }
+        return if (keepInflow) FlankPick(preferred, inflowLeg, inflowChoice) else FlankPick(fallback, userLeg, userChoice)
+    }
+
+    private fun isLate(now: Long, meetAt: Long, durationMin: Double) =
+        now + (durationMin * 60_000).toLong() - meetAt > Config.INTERCEPT_LATE_MIN * 60_000
 
     private suspend fun leg(start: LonLat, end: LonLat, avoid: List<Cell>, now: Long): Leg {
         val track = router.route(start, end)
@@ -117,8 +172,17 @@ class Scout(private val router: Router, private val ground: Ground = Ground { nu
         return if (leg.danger.atEnd) null else Leg(leg.track, leg.danger, vista)
     }
 
-    private suspend fun search(goal: Goal, spot: Intercept, stand: Stand, start: LonLat, avoid: List<Cell>, now: Long, lookout: Deferred<Lookout?>): Leg {
-        var base = leg(start, spot.point, avoid, now)
+    private suspend fun search(
+        goal: Goal,
+        spot: Intercept,
+        stand: Stand,
+        start: LonLat,
+        avoid: List<Cell>,
+        now: Long,
+        lookout: Deferred<Lookout?>,
+        initial: Leg? = null,
+    ): Leg {
+        var base = initial ?: leg(start, spot.point, avoid, now)
         for (push in PUSH_KM) {
             if (!base.track.motorway && !base.danger.atEnd) break
             base = attempt { leg(start, stand.spot(push, 0.0), avoid, now) } ?: break
@@ -208,5 +272,6 @@ class Scout(private val router: Router, private val ground: Ground = Ground { nu
 
     private companion object {
         val PUSH_KM = listOf(2.5, 5.0)
+        const val INFLOW_HYSTERESIS_MIN = 3.0
     }
 }

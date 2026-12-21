@@ -320,6 +320,7 @@ class Engine(
             clusters = if (settled) clusters else emptyList(),
             capeAt = { meteo?.cape(it, now) },
             flowAt = { meteo?.flow(it, now) },
+            windAt = { meteo?.surfaceWind(it, now) },
             user = user?.point,
             now = now,
         )

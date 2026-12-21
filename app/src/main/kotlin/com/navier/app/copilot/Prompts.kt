@@ -145,6 +145,9 @@ object Snapshot {
                             put("kmh", motion.speedKmh.roundToInt())
                             put("verso", Geo.compass(motion.bearingDeg))
                         }
+                        cell.preferredFlank?.let { side ->
+                            put("inflow_flank", Geo.compass(motion.bearingDeg + 90 * side))
+                        }
                     }
                     if (cell.jump || cell.supercell) {
                         putJsonArray("flags") {

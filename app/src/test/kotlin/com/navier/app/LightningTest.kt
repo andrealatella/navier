@@ -3,6 +3,7 @@ package com.navier.app
 import com.navier.app.core.LonLat
 import com.navier.app.core.Strike
 import com.navier.app.engine.LightningAnalyzer
+import com.navier.app.geo.Geo
 import com.navier.app.source.BlitzortungCodec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,5 +62,18 @@ class LightningTest {
         assertTrue(strikes.all { it.lat in -90.0..90.0 && it.lon in -180.0..180.0 && it.t > 1_600_000_000_000 })
         assertTrue(strikes.none(BlitzortungCodec::inItaly))
         assertEquals(null, BlitzortungCodec.parse("garbage"))
+    }
+
+    @Test
+    fun clusteringIsIsotropicInKilometres() {
+        fun pair(bearing: Double, km: Double): Int {
+            val other = Geo.destination(place, bearing, km)
+            val strikes = List(6) { Strike(0, place.lat, place.lon) } + List(6) { Strike(0, other.lat, other.lon) }
+            return LightningAnalyzer().analyze(strikes, 0).size
+        }
+        assertEquals(1, pair(90.0, 5.8))
+        assertEquals(1, pair(0.0, 5.8))
+        assertEquals(2, pair(90.0, 6.5))
+        assertEquals(2, pair(0.0, 6.5))
     }
 }

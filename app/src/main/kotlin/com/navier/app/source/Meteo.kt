@@ -24,7 +24,14 @@ enum class MeteoField(val unit: String, val top: Double) {
     SHEAR("m/s", 30.0),
 }
 
-class MeteoNode(val cape: DoubleArray, val shear: DoubleArray, val flowSpeed: DoubleArray, val flowBearing: DoubleArray) {
+class MeteoNode(
+    val cape: DoubleArray,
+    val shear: DoubleArray,
+    val flowSpeed: DoubleArray,
+    val flowBearing: DoubleArray,
+    val windSpeed: DoubleArray = DoubleArray(0),
+    val windBearing: DoubleArray = DoubleArray(0),
+) {
     fun value(field: MeteoField, hour: Int): Double =
         (if (field == MeteoField.CAPE) cape else shear).getOrElse(hour) { 0.0 }
 }
@@ -52,6 +59,12 @@ class MeteoGrid(val times: LongArray, val cols: Int, val rows: Int, private val 
         val node = nearest(p) ?: return null
         val i = hourIndex(now)
         return Flow(node.flowSpeed.getOrNull(i) ?: return null, node.flowBearing[i])
+    }
+
+    fun surfaceWind(p: LonLat, now: Long): Flow? {
+        val node = nearest(p) ?: return null
+        val i = hourIndex(now)
+        return Flow(node.windSpeed.getOrNull(i) ?: return null, node.windBearing.getOrNull(i) ?: return null)
     }
 
     fun peak(field: MeteoField, hour: Int): Double = nodes.maxOfOrNull { it.value(field, hour) } ?: 0.0
@@ -92,6 +105,11 @@ object MeteoMath {
         val u = (a[0] + b[0]) / 2
         val v = (a[1] + b[1]) / 2
         return Flow(hypot(u, v), (Geo.deg(atan2(u, v)) + 360.0) % 360.0)
+    }
+
+    fun surfaceWind(speed10: Double?, dir10: Double?): Flow? {
+        if (speed10 == null || dir10 == null) return null
+        return Flow(speed10, ((dir10 + 180.0) % 360.0 + 360.0) % 360.0)
     }
 }
 
@@ -154,6 +172,7 @@ class OpenMeteoSource(
             val flows = hours.map {
                 MeteoMath.meanFlow(h.speed700.getOrNull(it), h.dir700.getOrNull(it), h.speed500.getOrNull(it), h.dir500.getOrNull(it))
             }
+            val winds = hours.map { MeteoMath.surfaceWind(h.speed10.getOrNull(it), h.dir10.getOrNull(it)) }
             MeteoNode(
                 cape = DoubleArray(start.size) { h.cape.getOrNull(it) ?: 0.0 },
                 shear = DoubleArray(start.size) {
@@ -161,6 +180,8 @@ class OpenMeteoSource(
                 },
                 flowSpeed = DoubleArray(start.size) { flows[it]?.speedMs ?: 0.0 },
                 flowBearing = DoubleArray(start.size) { flows[it]?.bearingDeg ?: 0.0 },
+                windSpeed = DoubleArray(start.size) { winds[it]?.speedMs ?: 0.0 },
+                windBearing = DoubleArray(start.size) { winds[it]?.bearingDeg ?: 0.0 },
             )
         }
         return MeteoGrid(start.toLongArray(), cols, rows, nodes)

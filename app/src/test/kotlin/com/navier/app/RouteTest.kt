@@ -180,4 +180,30 @@ class RouteTest {
         assertEquals("google.navigation:q=44.710000,8.620000&mode=d&waypoints=44.500000,8.100000", Planner.navigation(route.copy(via = LonLat(8.1, 44.5))))
         assertTrue("destination=44.710000,8.620000" in Planner.mapsLink(route))
     }
+
+    @Test
+    fun interceptPrefersInflowFlankWhenSafeAndFallsBackWhenBlockedOrFar() = runTest {
+        val supercell = storm(motion = Motion(40.0, 90.0)).copy(supercell = true, deviationDeg = 35.0)
+        val aheadNorth = Geo.destination(off(90.0, 35.0), 0.0, 6.0)
+        val inflowGoal = Goal(cellId = 18)
+        val inflowRoute = Scout(StraightRoads()).plan(inflowGoal, world(aheadNorth, supercell), 0)
+        assertEquals(1, inflowGoal.side)
+        assertTrue(inflowRoute.destination.lat < supercell.center.lat)
+        assertFalse(inflowRoute.exposed)
+        assertTrue(checkNotNull(inflowRoute.note).contains("lato afflusso"))
+
+        val farNorth = off(0.0, 35.0)
+        val fallbackGoal = Goal(cellId = 18)
+        val fallbackRoute = Scout(StraightRoads()).plan(fallbackGoal, world(farNorth, supercell), 0)
+        assertEquals(-1, fallbackGoal.side)
+        assertTrue(fallbackRoute.destination.lat > supercell.center.lat)
+        assertFalse(fallbackRoute.exposed)
+        assertTrue(checkNotNull(fallbackRoute.note).contains("lato precipitazioni"))
+        assertTrue(checkNotNull(fallbackRoute.note).contains("afflusso a S"))
+
+        val windInflow = storm(motion = Motion(40.0, 90.0)).copy(inflowSide = -1)
+        val spot = Planner.intercept(windInflow, off(180.0, 20.0))
+        assertEquals(-1, spot.side)
+        assertTrue(spot.note(11.0).contains("lato afflusso"))
+    }
 }

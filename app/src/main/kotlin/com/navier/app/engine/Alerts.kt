@@ -7,6 +7,9 @@ import com.navier.app.core.HydroLevel
 import com.navier.app.core.LonLat
 import com.navier.app.core.World
 import com.navier.app.geo.Geo
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 data class Draft(
@@ -78,7 +81,7 @@ class CellInbound : Rule("CELL_INBOUND") {
             .filterNot { it.severity >= Config.CELL_INBOUND_SEV && overhead(world, it, Config.CELL_OVERHEAD_KM) }
             .maxByOrNull { it.severity } ?: return null
         val minutes = (cell.etaMin ?: 0.0).roundToInt()
-        val away = cell.motion?.let { it.bearingDeg - 90 }
+        val away = escapeBearing(world, cell)
         return Draft(
             priority = 1,
             title = "Cella ${cell.id} in arrivo",
@@ -88,6 +91,85 @@ class CellInbound : Rule("CELL_INBOUND") {
                 "Spostati verso ${away?.let(Geo::spoken) ?: "un lato riparato"}.",
             at = cell.center,
         )
+    }
+
+    private class Escape(
+        val bearing: Double,
+        val exitKm: Double,
+        val clearanceKm: Double,
+        val inflow: Boolean,
+        val align: Double,
+    ) {
+        val clear get() = clearanceKm >= Config.ESCAPE_CLEAR_KM
+    }
+
+    internal fun escapeBearing(world: World, cell: Cell): Double? {
+        val motion = cell.motion ?: return null
+        val user = world.user ?: return normalize(motion.bearingDeg + 90 * (cell.preferredFlank ?: 1))
+        val others = world.cells.filter {
+            it.id != cell.id && (it.severity >= Config.HAZARD_SEV || it.maxDbz >= Config.HAZARD_DBZ)
+        }
+        val lateral = cell.lateralKm(user.point)
+        val inflow = cell.preferredFlank
+        val heading = user.headingDeg?.takeIf { (user.speedKmh ?: 0.0) >= ESCAPE_MOVING_KMH }
+
+        fun option(side: Int): Escape {
+            val bearing = normalize(motion.bearingDeg + 90 * side)
+            val exitKm = (cell.reachKm(bearing) + side * lateral).coerceAtLeast(0.0)
+            val clearance = clearanceKm(user.point, bearing, exitKm, others, world.t)
+            val align = heading?.let { cos(Geo.rad(Geo.signedDeviation(it, bearing))) } ?: 0.0
+            return Escape(bearing, exitKm, clearance, inflow == side, align)
+        }
+
+        val left = option(-1)
+        val right = option(1)
+        val chosen = when {
+            left.clear != right.clear -> if (left.clear) left else right
+            !left.clear && abs(left.clearanceKm - right.clearanceKm) >= ESCAPE_TIE_KM ->
+                if (left.clearanceKm > right.clearanceKm) left else right
+            abs(left.exitKm - right.exitKm) >= ESCAPE_TIE_KM ->
+                if (left.exitKm < right.exitKm) left else right
+            left.inflow != right.inflow -> if (left.inflow) left else right
+            abs(left.align - right.align) >= ESCAPE_HEADING_MARGIN ->
+                if (left.align > right.align) left else right
+            left.exitKm != right.exitKm -> if (left.exitKm < right.exitKm) left else right
+            else -> right
+        }
+        return chosen.bearing
+    }
+
+    private fun clearanceKm(start: LonLat, bearing: Double, exitKm: Double, others: List<Cell>, now: Long): Double {
+        if (others.isEmpty()) return Double.MAX_VALUE
+        val runKm = max(exitKm + Config.ESCAPE_CLEAR_KM, ESCAPE_MIN_KM).coerceAtMost(ESCAPE_MAX_KM)
+        var worst = Double.MAX_VALUE
+        fun probe(point: LonLat, at: Long) {
+            for (other in others) {
+                val seen = other.motion?.let { Geo.destination(point, it.bearingDeg + 180, other.driftKm(at)) } ?: point
+                val gap = other.gapKm(seen)
+                if (gap < worst) worst = gap
+            }
+        }
+        var d = ESCAPE_STEP_KM
+        while (d < runKm) {
+            probe(Geo.destination(start, bearing, d), now + (d * 60_000).toLong())
+            d += ESCAPE_STEP_KM
+        }
+        val end = Geo.destination(start, bearing, runKm)
+        for (extraMin in listOf(0.0, 5.0, 10.0)) {
+            probe(end, now + ((runKm + extraMin) * 60_000).toLong())
+        }
+        return worst
+    }
+
+    private fun normalize(deg: Double) = ((deg % 360.0) + 360.0) % 360.0
+
+    private companion object {
+        const val ESCAPE_STEP_KM = 3.0
+        const val ESCAPE_MIN_KM = 12.0
+        const val ESCAPE_MAX_KM = 25.0
+        const val ESCAPE_TIE_KM = 2.0
+        const val ESCAPE_MOVING_KMH = 10.0
+        const val ESCAPE_HEADING_MARGIN = 0.25
     }
 }
 
