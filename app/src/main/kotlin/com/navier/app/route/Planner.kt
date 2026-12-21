@@ -63,7 +63,17 @@ object Planner {
         }
     }
 
-    fun offsetKm(cell: Cell, bearing: Double) = max(Config.INTERCEPT_OFFSET_KM, cell.reachKm(bearing) + Config.INTERCEPT_EDGE_KM)
+    fun offsetKm(cell: Cell, bearing: Double): Double {
+        val motion = cell.motion?.takeIf { cell.moving }
+        val speedExtra = if (motion != null) motion.speedKmh * 0.5 * Config.INTERCEPT_DRIFT_FACTOR else 0.0
+        val severeExtra = if (motion != null && (cell.supercell || (cell.poh ?: 0.0) >= Config.HAIL_POH_MIN || cell.maxDbz >= Config.HAIL_DBZ_P2)) {
+            Config.INTERCEPT_SEVERE_EXTRA_KM
+        } else {
+            0.0
+        }
+        val extra = (speedExtra + severeExtra).coerceAtMost(Config.INTERCEPT_EXTRA_MAX_KM)
+        return max(Config.INTERCEPT_OFFSET_KM + extra, cell.reachKm(bearing) + Config.INTERCEPT_EDGE_KM + extra)
+    }
 
     fun meeting(now: Long, planned: Long?, travelMin: Double): Long {
         val left = planned?.let { (it - now) / 60_000.0 }

@@ -58,7 +58,7 @@ class CellOverhead : Rule("CELL_OVERHEAD") {
 
     private fun draft(world: World, severity: Int, limit: Double): Draft? {
         val cell = world.cells
-            .filter { it.severity >= severity && overhead(world, it, limit) }
+            .filter { (it.severity >= severity || (it.sriMmh ?: 0.0) >= Config.FLASH_FLOOD_SRI) && overhead(world, it, limit) }
             .maxByOrNull { it.severity } ?: return null
         return Draft(
             priority = 1,
@@ -77,8 +77,8 @@ class CellInbound : Rule("CELL_INBOUND") {
 
     private fun draft(world: World, severity: Int, limit: Double): Draft? {
         val cell = world.cells
-            .filter { it.severity >= severity && it.etaMin != null && it.etaMin <= limit }
-            .filterNot { it.severity >= Config.CELL_INBOUND_SEV && overhead(world, it, Config.CELL_OVERHEAD_KM) }
+            .filter { (it.severity >= severity || (it.sriMmh ?: 0.0) >= Config.FLASH_FLOOD_SRI) && it.etaMin != null && it.etaMin <= limit }
+            .filterNot { (it.severity >= Config.CELL_INBOUND_SEV || (it.sriMmh ?: 0.0) >= Config.FLASH_FLOOD_SRI) && overhead(world, it, Config.CELL_OVERHEAD_KM) }
             .maxByOrNull { it.severity } ?: return null
         val minutes = (cell.etaMin ?: 0.0).roundToInt()
         val away = escapeBearing(world, cell)
@@ -264,8 +264,9 @@ class NewStrongCell : Rule("NEW_STRONG_CELL") {
 
     override fun activate(world: World): Draft? {
         announced.retainAll(world.cells.map { it.id }.toSet())
+        val user = world.user?.point
         val cell = world.cells.firstOrNull {
-            it.id !in announced && it.severity >= Config.NEW_STRONG_SEV && within(world, it, Config.NEW_STRONG_KM)
+            it.id !in announced && it.severity >= Config.NEW_STRONG_SEV && within(world, it, Config.NEW_STRONG_KM) && relevant(it, user)
         } ?: return null
         announced += cell.id
         return Draft(
@@ -275,6 +276,12 @@ class NewStrongCell : Rule("NEW_STRONG_CELL") {
             speech = "Nuova cella forte, la ${cell.id}.",
             at = cell.center,
         )
+    }
+
+    private fun relevant(cell: Cell, user: LonLat?): Boolean {
+        if (user == null || !cell.moving) return true
+        if (Geo.distanceKm(user, cell.center) <= Config.NEW_STRONG_NEAR_KM) return true
+        return cell.alongKm(user) >= 0.0
     }
 
     override fun persist(world: World): Draft? = null

@@ -32,6 +32,9 @@ object Config {
     const val INTERCEPT_LATE_MIN = 10.0
     const val INTERCEPT_OFFSET_KM = 8.0
     const val INTERCEPT_EDGE_KM = 5.0
+    const val INTERCEPT_DRIFT_FACTOR = 0.22
+    const val INTERCEPT_SEVERE_EXTRA_KM = 2.5
+    const val INTERCEPT_EXTRA_MAX_KM = 8.0
     const val INFLOW_MIN_MS = 2.5
     const val INFLOW_EXTRA_MIN = 15.0
     const val ROAD_MIN_PER_KM = 1.2
@@ -66,7 +69,7 @@ object Config {
     const val VANTAGE_COST_PER_KM = 0.01
     const val VANTAGE_TRIES = 3
     const val VANTAGE_BUDGET_MS = 10_000L
-    const val TUNNEL_GRADE = 0.17
+    const val TUNNEL_GRADE = 0.24
     const val TUNNEL_CHECK_KM = 1.5
 
     const val MAPS_PACKAGE = "com.google.android.apps.maps"
@@ -96,8 +99,12 @@ object Config {
     const val TRACK_MAX_MISSES = 2
     const val TRACK_AREA_STABLE = 1.20
     const val TRACK_AREA_JUMP = 1.65
+    const val TRACK_IMPULSE_KMH = 50.0
+    const val TRACK_MAX_SPEED_KMH = 120.0
     const val CONE_HALF_30_DEG = 20.0
     const val CONE_HALF_60_DEG = 30.0
+    const val CONE_SPEED_MARGIN = 1.20
+    const val CONE_RADIAL_PAD_KM = 3.0
     const val SIMPLIFY_M = 1_110.0
 
     const val SEV_W_DBZ = 35.0
@@ -118,6 +125,8 @@ object Config {
     const val SUPERCELL_DBZ_WINDOW_S = 1_200.0
     const val SUPERCELL_LIGHTNING_MIN = 15.0
     const val SUPERCELL_DEVIATION_DEG = 25.0
+    const val SUPERCELL_MAX_DEVIATION_DEG = 85.0
+    const val SUPERCELL_MIN_SHEAR_MS = 12.0
     const val SUPERCELL_MIN_SPEED_KMH = 15.0
     const val SUPERCELL_MIN_FLOW_MS = 5.0
 
@@ -148,8 +157,9 @@ object Config {
     const val HAIL_POH_MIN = 0.6
     const val FLASH_FLOOD_SRI = 30.0
     const val JUMP_RANGE_KM = 50.0
-    const val NEW_STRONG_SEV = 60
-    const val NEW_STRONG_KM = 80.0
+    const val NEW_STRONG_SEV = 65
+    const val NEW_STRONG_KM = 50.0
+    const val NEW_STRONG_NEAR_KM = 25.0
     const val WEAKENING_DROP = 0.30
     const val WEAKENING_WINDOW_S = 900.0
     const val STALE_RADAR_S = 900.0

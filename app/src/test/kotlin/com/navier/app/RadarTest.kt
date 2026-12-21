@@ -59,7 +59,7 @@ class RadarTest {
     fun fixtureContainsTheKnownCell() {
         val cell = CellTracker().update(0, echo).single()
         assertEquals(13.62944, cell.center.lon, 0.01)
-        assertEquals(46.11387, cell.center.lat, 0.01)
+        assertEquals(46.16625, cell.center.lat, 0.01)
         assertEquals(80.1, cell.areaKm2, 3.0)
         assertEquals(54.5, cell.maxDbz, 0.5)
         assertEquals(30.0, cell.severity.toDouble(), 1.0)

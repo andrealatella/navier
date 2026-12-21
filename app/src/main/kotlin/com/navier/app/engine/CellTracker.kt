@@ -50,6 +50,7 @@ class CellTracker {
         capeAt: (LonLat) -> Double? = { null },
         flowAt: (LonLat) -> Flow? = { null },
         windAt: (LonLat) -> Flow? = { null },
+        shearAt: (LonLat) -> Double? = { null },
         user: LonLat? = null,
         now: Long = t,
     ): List<Cell> {
@@ -59,7 +60,7 @@ class CellTracker {
             advance(track, t, blob)
             track.dbz.push(t to blob.maxDbz, 6)
             alive += track.id
-            snapshot(track, t, blob, clusters, capeAt, flowAt, windAt, user, now)
+            snapshot(track, t, blob, clusters, capeAt, flowAt, windAt, shearAt, user, now)
         }
         tracks.values.removeAll { track ->
             if (track.id in alive) {
@@ -105,6 +106,11 @@ class CellTracker {
             var mass = 0.0
             var massX = 0.0
             var massY = 0.0
+            var coreCount = 0
+            var coreMass = 0.0
+            var coreX = 0.0
+            var coreY = 0.0
+            val coreThreshold = (Config.DBZ_CORE * 2).toInt()
             while (head < tail) {
                 val at = queue[head++]
                 val x = at % w
@@ -114,6 +120,13 @@ class CellTracker {
                 mass += v
                 massX += v * x.toDouble()
                 massY += v * y.toDouble()
+                if (v >= coreThreshold) {
+                    coreCount++
+                    val wgt = (v - threshold).toDouble().let { it * it }
+                    coreMass += wgt
+                    coreX += wgt * x.toDouble()
+                    coreY += wgt * y.toDouble()
+                }
                 if (tail + 4 > queue.size) queue = queue.copyOf(queue.size * 2)
                 for (side in 0..3) {
                     val next = when (side) {
@@ -128,10 +141,13 @@ class CellTracker {
                     }
                 }
             }
-            if (peak < Config.DBZ_CORE * 2) continue
+            if (peak < coreThreshold || coreMass <= 0.0) continue
+            val useCore = coreCount >= CORE_MIN_PIXELS
+            val cx = if (useCore) coreX / coreMass else massX / mass
+            val cy = if (useCore) coreY / coreMass else massY / mass
             val center = LonLat(
-                Geo.lonOf(grid.frame.left + (massX / mass + 0.5) * grid.frame.pixel),
-                Geo.latOf(grid.frame.top - (massY / mass + 0.5) * grid.frame.pixel),
+                Geo.lonOf(grid.frame.left + (cx + 0.5) * grid.frame.pixel),
+                Geo.latOf(grid.frame.top - (cy + 0.5) * grid.frame.pixel),
             )
             val shrink = cos(Geo.rad(center.lat))
             val area = tail * grid.frame.pixel * grid.frame.pixel * shrink * shrink / 1e6
@@ -247,15 +263,27 @@ class CellTracker {
             }
             if (alpha > 0.0) {
                 val lat = Geo.rad((blob.center.lat + track.center.lat) / 2)
-                val east = (blob.center.lon - track.center.lon) * Geo.KM_PER_DEG * cos(lat) / hours
-                val north = (blob.center.lat - track.center.lat) * Geo.KM_PER_DEG / hours
+                var east = (blob.center.lon - track.center.lon) * Geo.KM_PER_DEG * cos(lat) / hours
+                var north = (blob.center.lat - track.center.lat) * Geo.KM_PER_DEG / hours
+                val stepSpeed = hypot(east, north)
+                if (stepSpeed > Config.TRACK_MAX_SPEED_KMH) {
+                    val scale = Config.TRACK_MAX_SPEED_KMH / stepSpeed
+                    east *= scale
+                    north *= scale
+                }
                 val previous = track.east
                 if (previous == null) {
                     track.east = east
                     track.north = north
                 } else {
-                    track.east = alpha * east + (1.0 - alpha) * previous
-                    track.north = alpha * north + (1.0 - alpha) * track.north
+                    val impulse = hypot(east - previous, north - track.north)
+                    val damped = if (impulse > Config.TRACK_IMPULSE_KMH) {
+                        alpha * (Config.TRACK_IMPULSE_KMH / impulse).coerceAtLeast(0.2)
+                    } else {
+                        alpha
+                    }
+                    track.east = damped * east + (1.0 - damped) * previous
+                    track.north = damped * north + (1.0 - damped) * track.north
                 }
             }
         }
@@ -282,10 +310,11 @@ class CellTracker {
         }
     }
 
-    private fun supercell(track: Track, t: Long, motion: Motion?, rate: Double, flow: Flow?): Double? {
+    private fun supercell(track: Track, t: Long, motion: Motion?, rate: Double, flow: Flow?, shearMs: Double?): Double? {
         if ((t - track.born) / 1000.0 < Config.SUPERCELL_MIN_LIFE_S) return null
         if (motion == null || motion.speedKmh < Config.SUPERCELL_MIN_SPEED_KMH) return null
         if (rate < Config.SUPERCELL_LIGHTNING_MIN) return null
+        if (shearMs != null && shearMs < Config.SUPERCELL_MIN_SHEAR_MS) return null
         val recent = track.dbz
             .filter { (t - it.first) / 1000.0 <= Config.SUPERCELL_DBZ_WINDOW_S }
             .map { it.second }
@@ -296,7 +325,7 @@ class CellTracker {
         if (median < Config.SUPERCELL_DBZ_MIN) return null
         if (flow == null || flow.speedMs < Config.SUPERCELL_MIN_FLOW_MS) return null
         return Geo.signedDeviation(motion.bearingDeg, flow.bearingDeg)
-            .takeIf { abs(it) >= Config.SUPERCELL_DEVIATION_DEG }
+            .takeIf { abs(it) in Config.SUPERCELL_DEVIATION_DEG..Config.SUPERCELL_MAX_DEVIATION_DEG }
     }
 
     private fun inflowSide(motion: Motion?, deviation: Double?, wind: Flow?): Int? {
@@ -319,6 +348,7 @@ class CellTracker {
         capeAt: (LonLat) -> Double?,
         flowAt: (LonLat) -> Flow?,
         windAt: (LonLat) -> Flow?,
+        shearAt: (LonLat) -> Double?,
         user: LonLat?,
         now: Long,
     ): Cell {
@@ -328,7 +358,7 @@ class CellTracker {
         val (rate, jump) = lightningFor(blob.center, blob.outline, blob.areaKm2, clusters)
         val severity = Severity.score(blob.maxDbz, rate, blob.areaKm2, trend, cape)
         track.severity.push(t to severity, 32)
-        val deviation = supercell(track, t, motion, rate, flowAt(blob.center))
+        val deviation = supercell(track, t, motion, rate, flowAt(blob.center), shearAt(blob.center))
         val inflow = inflowSide(motion, deviation, windAt(blob.center))
         val cell = Cell(
             id = track.id,
@@ -353,6 +383,7 @@ class CellTracker {
 
     companion object {
         private const val FORBIDDEN = 1e6
+        private const val CORE_MIN_PIXELS = 10
         private const val CLUSTER_REACH_KM = 15.0
         private const val CLUSTER_EDGE_KM = 10.0
 
@@ -381,9 +412,12 @@ class CellTracker {
         fun refresh(cells: List<Cell>, clusters: List<Cluster>, user: LonLat?, now: Long): List<Cell> =
             cells.map { cell ->
                 val (rate, jump) = lightningFor(cell.center, cell.outline, cell.areaKm2, clusters)
+                val severity = if (clusters.isEmpty() && cell.strikesPerMin == 0.0) cell.severity
+                else Severity.score(cell.maxDbz, rate, cell.areaKm2, cell.trend, cell.cape)
                 cell.copy(
                     strikesPerMin = rate,
                     jump = jump,
+                    severity = severity,
                     etaMin = etaMinutes(cell, user, now),
                 )
             }

@@ -107,6 +107,8 @@ class TrackerTest {
         assertFalse(storm(peak = 50.0).supercell)
         assertFalse(storm(flow = Flow(1.0, 50.0)).supercell)
         assertFalse(storm(flow = null).supercell)
+        assertFalse(storm(flow = Flow(15.0, 270.0)).supercell)
+        assertFalse(storm(flow = Flow(15.0, 330.0)).supercell)
     }
 
     @Test

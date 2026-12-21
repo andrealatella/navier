@@ -48,6 +48,7 @@ data class Cell(
     val strikesPerMin: Double = 0.0,
     val cape: Double? = null,
     val poh: Double? = null,
+    val sriMmh: Double? = null,
     val deviationDeg: Double? = null,
     val inflowSide: Int? = null,
     val trend: Trend = Trend.STEADY,
@@ -98,7 +99,7 @@ data class Cell(
         val m = motion ?: return emptyList()
         if (m.speedKmh < 1.0) return emptyList()
         val half = if (horizonMin <= 30) Config.CONE_HALF_30_DEG else Config.CONE_HALF_60_DEG
-        val radius = m.speedKmh * horizonMin / 60.0
+        val radius = m.speedKmh * horizonMin / 60.0 * Config.CONE_SPEED_MARGIN + Config.CONE_RADIAL_PAD_KM
         val ring = ArrayList<LonLat>(11)
         ring += center
         for (k in 0..8) ring += Geo.destination(center, m.bearingDeg - half + 2 * half * k / 8, radius)

@@ -99,6 +99,8 @@ class AlertsTest {
         assertTrue("FLASH_FLOOD" in rules(World(user = user, sriMmh = 35.0)))
         assertTrue("FLASH_FLOOD" in AlertEngine().evaluate(World(user = user, hydroLevel = HydroLevel.ORANGE), 0).active.map { it.rule })
         assertTrue(AlertEngine().evaluate(World(user = user, sriMmh = 10.0, hydroLevel = HydroLevel.YELLOW), 0).active.isEmpty())
+        val warmRain = cell(severity = 32, dbz = 47.0, eta = 10.0).copy(sriMmh = 45.0, outline = box(9.2))
+        assertTrue("CELL_INBOUND" in AlertEngine().evaluate(world(warmRain), 0).active.map { it.rule })
     }
 
     @Test

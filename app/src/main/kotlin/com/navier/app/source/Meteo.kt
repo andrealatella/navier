@@ -49,27 +49,88 @@ class MeteoGrid(val times: LongArray, val cols: Int, val rows: Int, private val 
 
     fun hourIndex(now: Long): Int = times.indices.minByOrNull { abs(times[it] - now) } ?: 0
 
-    private fun nearest(p: LonLat): MeteoNode? {
-        val col = ((p.lon - west) / step).roundToInt().coerceIn(0, cols - 1)
-        val row = ((p.lat - south) / step).roundToInt().coerceIn(0, rows - 1)
-        return nodes.getOrNull(row * cols + col)
+    private fun timeWeights(now: Long): Triple<Int, Int, Double> {
+        if (times.size <= 1 || now <= times.first()) return Triple(0, 0, 0.0)
+        if (now >= times.last()) return Triple(times.lastIndex, times.lastIndex, 0.0)
+        var hi = times.indexOfFirst { it >= now }
+        if (hi <= 0) return Triple(0, 0, 0.0)
+        val lo = hi - 1
+        val span = (times[hi] - times[lo]).toDouble().coerceAtLeast(1.0)
+        return Triple(lo, hi, ((now - times[lo]) / span).coerceIn(0.0, 1.0))
     }
 
-    fun cape(p: LonLat, now: Long): Double? = nearest(p)?.cape?.getOrNull(hourIndex(now))
-
-    fun shear(p: LonLat, now: Long): Double? = nearest(p)?.shear?.getOrNull(hourIndex(now))
-
-    fun flow(p: LonLat, now: Long): Flow? {
-        val node = nearest(p) ?: return null
-        val i = hourIndex(now)
-        return Flow(node.flowSpeed.getOrNull(i) ?: return null, node.flowBearing[i])
+    private fun bilinearScalar(p: LonLat, now: Long, read: (MeteoNode, Int) -> Double?): Double? {
+        if (nodes.isEmpty() || cols < 1 || rows < 1) return null
+        val (h0, h1, ft) = timeWeights(now)
+        val x = ((p.lon - west) / step).coerceIn(0.0, (cols - 1).toDouble())
+        val y = ((p.lat - south) / step).coerceIn(0.0, (rows - 1).toDouble())
+        val c0 = x.toInt().coerceAtMost((cols - 2).coerceAtLeast(0))
+        val r0 = y.toInt().coerceAtMost((rows - 2).coerceAtLeast(0))
+        val c1 = (c0 + 1).coerceAtMost(cols - 1)
+        val r1 = (r0 + 1).coerceAtMost(rows - 1)
+        val fx = (x - c0).coerceIn(0.0, 1.0)
+        val fy = (y - r0).coerceIn(0.0, 1.0)
+        fun sample(c: Int, r: Int): Double? {
+            val node = nodes.getOrNull(r * cols + c) ?: return null
+            val v0 = read(node, h0) ?: return null
+            if (h0 == h1) return v0
+            val v1 = read(node, h1) ?: return v0
+            return v0 + (v1 - v0) * ft
+        }
+        val a = sample(c0, r0) ?: return null
+        val b = sample(c1, r0) ?: a
+        val c = sample(c0, r1) ?: a
+        val d = sample(c1, r1) ?: b
+        return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
     }
 
-    fun surfaceWind(p: LonLat, now: Long): Flow? {
-        val node = nearest(p) ?: return null
-        val i = hourIndex(now)
-        return Flow(node.windSpeed.getOrNull(i) ?: return null, node.windBearing.getOrNull(i) ?: return null)
+    private fun bilinearFlow(
+        p: LonLat,
+        now: Long,
+        speedOf: (MeteoNode, Int) -> Double?,
+        bearingOf: (MeteoNode, Int) -> Double?,
+    ): Flow? {
+        if (nodes.isEmpty() || cols < 1 || rows < 1) return null
+        val (h0, h1, ft) = timeWeights(now)
+        val x = ((p.lon - west) / step).coerceIn(0.0, (cols - 1).toDouble())
+        val y = ((p.lat - south) / step).coerceIn(0.0, (rows - 1).toDouble())
+        val c0 = x.toInt().coerceAtMost((cols - 2).coerceAtLeast(0))
+        val r0 = y.toInt().coerceAtMost((rows - 2).coerceAtLeast(0))
+        val c1 = (c0 + 1).coerceAtMost(cols - 1)
+        val r1 = (r0 + 1).coerceAtMost(rows - 1)
+        val fx = (x - c0).coerceIn(0.0, 1.0)
+        val fy = (y - r0).coerceIn(0.0, 1.0)
+        fun uvAt(node: MeteoNode, h: Int): Pair<Double, Double>? {
+            val s = speedOf(node, h) ?: return null
+            val brg = bearingOf(node, h) ?: return null
+            val rad = Geo.rad(brg)
+            return (s * sin(rad)) to (s * cos(rad))
+        }
+        fun sample(c: Int, r: Int): Pair<Double, Double>? {
+            val node = nodes.getOrNull(r * cols + c) ?: return null
+            val v0 = uvAt(node, h0) ?: return null
+            if (h0 == h1) return v0
+            val v1 = uvAt(node, h1) ?: return v0
+            return (v0.first + (v1.first - v0.first) * ft) to (v0.second + (v1.second - v0.second) * ft)
+        }
+        val a = sample(c0, r0) ?: return null
+        val b = sample(c1, r0) ?: a
+        val c = sample(c0, r1) ?: a
+        val d = sample(c1, r1) ?: b
+        val u = (a.first * (1 - fx) + b.first * fx) * (1 - fy) + (c.first * (1 - fx) + d.first * fx) * fy
+        val v = (a.second * (1 - fx) + b.second * fx) * (1 - fy) + (c.second * (1 - fx) + d.second * fx) * fy
+        val speed = hypot(u, v)
+        val bearing = if (speed < 1e-6) 0.0 else (Geo.deg(atan2(u, v)) + 360.0) % 360.0
+        return Flow(speed, bearing)
     }
+
+    fun cape(p: LonLat, now: Long): Double? = bilinearScalar(p, now) { n, h -> n.cape.getOrNull(h) }
+
+    fun shear(p: LonLat, now: Long): Double? = bilinearScalar(p, now) { n, h -> n.shear.getOrNull(h) }
+
+    fun flow(p: LonLat, now: Long): Flow? = bilinearFlow(p, now, { n, h -> n.flowSpeed.getOrNull(h) }, { n, h -> n.flowBearing.getOrNull(h) })
+
+    fun surfaceWind(p: LonLat, now: Long): Flow? = bilinearFlow(p, now, { n, h -> n.windSpeed.getOrNull(h) }, { n, h -> n.windBearing.getOrNull(h) })
 
     fun peak(field: MeteoField, hour: Int): Double = nodes.maxOfOrNull { it.value(field, hour) } ?: 0.0
 

@@ -323,31 +323,38 @@ class Engine(
             capeAt = { meteo?.cape(it, now) },
             flowAt = { meteo?.flow(it, now) },
             windAt = { meteo?.surfaceWind(it, now) },
+            shearAt = { meteo?.shear(it, now) },
             user = user?.point,
             now = now,
         )
         if (!settled) return@withContext
         cells = tracked
         echoTime = t
-        applyHail()
+        applyProducts()
         rebuild()
     }
 
     private suspend fun addHail(grid: ProductGrid) = withContext(lane) {
         hail = grid
-        applyHail()
+        applyProducts()
         rebuild()
     }
 
     private suspend fun addRain(grid: ProductGrid) = withContext(lane) {
         rain = grid
+        applyProducts()
         rebuild()
     }
 
-    private fun applyHail() {
-        val grid = fresh(hail)
+    private fun applyProducts() {
+        val hailGrid = fresh(hail)
+        val rainGrid = fresh(rain)
         cells = cells.map { cell ->
-            cell.copy(poh = grid?.maxWithin(cell.center, max(2.0, sqrt(max(cell.areaKm2, 1.0) / Math.PI))))
+            val radius = max(2.0, sqrt(max(cell.areaKm2, 1.0) / Math.PI))
+            cell.copy(
+                poh = hailGrid?.maxWithin(cell.center, radius),
+                sriMmh = rainGrid?.maxWithin(cell.center, radius),
+            )
         }
     }
 
