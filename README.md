@@ -58,6 +58,15 @@ la versione precedente, senza perdere impostazioni e diario.
   L'archivio radar permette di rivedere i temporali passati.
 - **Mappe offline** per le zone senza copertura.
 
+## Test reali
+
+![Risultati dei test di Navier su 15 temporali reali del 2026 in Italia](docs/backtests.png)
+
+Il motore di Navier è stato provato su 15 temporali reali del 2026 in Italia (1.419
+immagini radar della Protezione Civile e dati storici ICON-2I), verificando punti di
+osservazione, deviazioni e vie di fuga rispetto a quanto accaduto poi sul radar. I
+fulmini, non disponibili in archivio, sono stati simulati.
+
 ## Uso
 
 Al primo avvio l'app chiede la posizione, le notifiche e il permesso di comparire sopra
